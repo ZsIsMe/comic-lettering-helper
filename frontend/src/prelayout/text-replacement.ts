@@ -1,5 +1,5 @@
 import { body, projectPath, request } from './api'
-import type { Project } from './types'
+import { type Project, uuid } from './types'
 
 export type ReplacementSummary = { pages: number; items: number; occurrences: number }
 export type ReplacementMatch = {
@@ -44,11 +44,11 @@ export class TextReplacementClient {
   apply(preview: ReplacementPreview, find: string, replacement: string, selected: ReplacementMatch[]) {
     if (this.pending) throw new Error('上次操作結果尚未確認，請先重試。')
     return this.send({ kind: 'apply', payload: { find, replacement, expected_revision: preview.project_revision,
-      selected: selected.map(({ page_id, item_id }) => ({ page_id, item_id })), operation_id: crypto.randomUUID() } })
+      selected: selected.map(({ page_id, item_id }) => ({ page_id, item_id })), operation_id: uuid() } })
   }
   undo(operation: ReplacementOperation, revision: number) {
     if (this.pending) throw new Error('上次操作結果尚未確認，請先重試。')
-    return this.send({ kind: 'undo', payload: { operation_id: operation.operation_id, expected_revision: revision, undo_operation_id: crypto.randomUUID() } })
+    return this.send({ kind: 'undo', payload: { operation_id: operation.operation_id, expected_revision: revision, undo_operation_id: uuid() } })
   }
   retry() {
     if (!this.pending) throw new Error('沒有待重試的操作。')

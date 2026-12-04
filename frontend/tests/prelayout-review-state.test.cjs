@@ -3,17 +3,18 @@ const { readFileSync } = require('node:fs')
 const path = require('node:path')
 const test = require('node:test')
 const ts = require('typescript')
+const { webcrypto } = require('node:crypto')
 
 function deferred() {
   let resolve
   const promise = new Promise(done => { resolve = done })
   return { promise, resolve }
 }
-function harness(fetch, withHost = false, measure = async () => ({ risks: [], rects: {} })) {
+function harness(fetch, withHost = false, measure = async () => ({ risks: [], rects: {} }), cryptoProvider = { randomUUID: () => 'operation-1' }) {
   const cache = new Map(), timers = new Map()
   let nextTimer = 0, clock = 0, host, options
   const environment = {
-    indexedDB: { open: () => ({}) }, crypto: { randomUUID: () => 'operation-1' }, performance: { now: () => 0 }, fetch,
+    indexedDB: { open: () => ({}) }, crypto: cryptoProvider, performance: { now: () => 0 }, fetch,
     setTimeout: (callback, delay) => { const id = ++nextTimer; if (withHost && delay === 25) queueMicrotask(callback); else timers.set(id, { callback, delay }); return id },
     clearTimeout: id => timers.delete(id),
     window: { location: { hash: '#/prelayout' }, innerWidth: 1084, innerHeight: 867 },
@@ -65,9 +66,40 @@ function harness(fetch, withHost = false, measure = async () => ({ risks: [], re
     }, module, module.exports, ...Object.values(environment))
     module.exports.usePrelayoutAgent(options)
   }
-  return { controller, state, timers, host, options }
+  return { controller, state, timers, host, options, ...load(path.resolve(__dirname, '../src/prelayout/types.ts')) }
 }
 const response = data => ({ ok: true, json: async () => data })
+
+test('LAN HTTP saves and navigation work without randomUUID and retry the same generated operation ID', async () => {
+  const sent = []
+  let fail = true
+  const { controller, state, host, uid } = harness(async (_url, options) => {
+    const payload = JSON.parse(options.body)
+    sent.push(payload)
+    if (fail) throw new TypeError('connection lost')
+    return response({ ...state.data, revision: payload.expected_revision + 1, items: payload.items })
+  }, true, undefined, { getRandomValues: values => webcrypto.getRandomValues(values) })
+  try {
+    assert.match(uid(), /^t_[0-9a-f]{32}$/)
+    const before = await host.inspect()
+    assert.equal((await host.inspect()).token, before.token)
+    controller.edit('page-a', [{ ...state.data.items[0], text: '區網修改' }])
+    assert.equal(await controller.flush(), false)
+    assert.equal(state.dirty, true)
+    fail = false
+    assert.equal(await controller.flush(), true)
+    const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+    assert.match(sent[0].operation_id, uuidV4)
+    assert.equal(sent[1].operation_id, sent[0].operation_id)
+    assert.equal(state.data.items[0].text, '區網修改')
+    controller.edit('page-a', [{ ...state.data.items[0], text: '第二次修改' }])
+    assert.equal(await controller.flush(), true)
+    assert.match(sent[2].operation_id, uuidV4)
+    assert.notEqual(sent[2].operation_id, sent[0].operation_id)
+    const inspected = await host.inspect()
+    assert.equal((await host.navigate({ token: inspected.token, page_id: 'page-b' })).page_id, 'page-b')
+  } finally { controller.dispose() }
+})
 
 test('line-break tool reads the current draft without changing editor, preview, undo, completion or saves', async () => {
   const { controller, state, timers, host } = harness(() => assert.fail('Read must not fetch'), true)

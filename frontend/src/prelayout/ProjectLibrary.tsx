@@ -1,6 +1,7 @@
 import { Button, Input, Space } from 'antd'
 import { layerUrl } from './api'
 import type { Project } from './types'
+import { projectList } from './project-list'
 
 type Props = {
   projects: Project[]
@@ -12,12 +13,9 @@ type Props = {
   onDelete: (project: Project) => void
 }
 
-const nameOrder = new Intl.Collator('zh-Hant', { numeric: true, sensitivity: 'base' })
-
 export function ProjectLibrary({ projects, recentProjectIds, query, onQueryChange, onOpen, onRename, onDelete }: Props) {
   const keyword = query.trim().toLocaleLowerCase()
-  const visibleProjects = projects.filter(project => project.name.toLocaleLowerCase().includes(keyword))
-    .sort((a, b) => nameOrder.compare(a.name, b.name) || a.id.localeCompare(b.id))
+  const visibleProjects = projectList(projects, query)
   const byId = new Map(projects.map(project => [project.id, project]))
   const recentProjects = [...new Set(recentProjectIds)].flatMap(id => {
     const project = byId.get(id)

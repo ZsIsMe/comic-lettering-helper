@@ -5,7 +5,7 @@ set -u
 PROJECT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 cd "$PROJECT_DIR" || exit 1
 
-/bin/bash "$PROJECT_DIR/scripts/start-local.sh" --open "$@"
+/bin/bash "$PROJECT_DIR/scripts/start-local.sh" --lan --open-chrome "$@"
 result=$?
 if [ "$result" -ne 0 ] && [ -t 0 ]; then
   printf '\n啟動未完成，請查看上方訊息。按 Enter 關閉。\n'

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Checkbox, Empty, Input, Modal, Select, Spin } from 'antd'
 import { body, projectPath, request } from './api'
 import type { EditorState } from './editor-state'
-import type { PageData, Project } from './types'
+import { type PageData, type Project, uuid } from './types'
 import { questionReferences, type TextReference } from './question-references'
 import { loadQuestionPages } from './question-page-loader'
 import './question-records.css'
@@ -186,7 +186,7 @@ function QuestionRecordsPanel({ open, project, controller, onClose, currentPageI
     const texts = selectedTexts.map(text => ({ ...text }))
     const next = editingId
       ? records.map(record => record.id === editingId ? { ...record, note: note.trim(), texts, updatedAt: now } : record)
-      : [...records, { id: crypto.randomUUID(), note: note.trim(), texts, createdAt: now, updatedAt: now }]
+      : [...records, { id: uuid(), note: note.trim(), texts, createdAt: now, updatedAt: now }]
     await persist(next, () => { setFeedback(editingId ? '已更新' : '已保存'); clearDraft() })
   }
   function editRecord(record: QuestionRecord) {

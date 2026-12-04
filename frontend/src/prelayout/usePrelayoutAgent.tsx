@@ -1,7 +1,7 @@
 import { sourceLineCount } from './source-line-count'
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { EditorState } from './editor-state'
-import type { PageData, Project } from './types'
+import { type PageData, type Project, uuid } from './types'
 import { applyPagePatches, applyPageSplit, pageLineBreakOptions, preparePreviewCandidates, registerPrelayoutTools, type PrelayoutHost } from './webmcp'
 import { candidateRegion, cropRegions, measurePage } from './layout-review'
 import { CandidateReview, LayoutReview, type CandidateReviewData } from './LayoutReview'
@@ -31,7 +31,7 @@ export function usePrelayoutAgent(options: Options) {
     const clearReview = () => { setReview(null); setPreview(null); previewId.current = null }
     const identities = new WeakMap<object, string>()
     const tokenFor = (state: object & { version: number; data: PageData }, id: string) => {
-      if (!identities.has(state)) identities.set(state, crypto.randomUUID())
+      if (!identities.has(state)) identities.set(state, uuid())
       return `${identities.get(state)}:${id}:${state.version}:${latest.current.range.join('-')}`
     }
     function available(write = false) {
@@ -143,7 +143,7 @@ export function usePrelayoutAgent(options: Options) {
       for (const old of before.items) if (!after.items.some(item => item._id === old._id)) changed.push(old._id)
       const regions = args.view === 'original' ? [[0, 0, after.width, after.height]] : cropRegions(before, after, a.rects, b.rects, changed, args.padding ?? 60)
       if (args.region !== undefined && (!Number.isInteger(args.region) || args.region < 0 || args.region >= regions.length)) throw new Error('局部區域序號無效。')
-      const reviewId = crypto.randomUUID()
+      const reviewId = uuid()
       setPreview(null); previewId.current = null
       setReview({ reviewId, before, after, regions, view: args.view, region: args.region, includeOriginal: args.includeOriginal !== false })
       return reviewId
@@ -218,7 +218,7 @@ export function usePrelayoutAgent(options: Options) {
           }
         }))
         await checked(args.token)
-        const reviewId = crypto.randomUUID()
+        const reviewId = uuid()
         previewId.current = reviewId
         setPreview({ reviewId, pageId: id, version: state.version, before, groups })
         try {

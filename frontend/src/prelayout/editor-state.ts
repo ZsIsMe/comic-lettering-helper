@@ -1,5 +1,5 @@
 import { body, projectPath, request } from './api'
-import { type Item, type PageData, type Project } from './types'
+import { type Item, type PageData, type Project, uuid } from './types'
 
 type Draft = { revision: number; items: Item[] }
 type Batch = { pages: string[] }
@@ -215,7 +215,7 @@ export class EditorState {
     const state = this.pages.get(id)
     if (!state?.dirty) return true
     if (state.conflict) return false
-    const pending = state.pending || { revision: state.data.revision, items: copy(state.data.items), operation_id: crypto.randomUUID(), version: state.version }
+    const pending = state.pending || { revision: state.data.revision, items: copy(state.data.items), operation_id: uuid(), version: state.version }
     state.pending = pending; state.saving = true; this.emit(id)
     const promise = (async () => {
       try {

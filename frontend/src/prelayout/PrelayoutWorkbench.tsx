@@ -33,6 +33,7 @@ import { LineBreakControls } from './LineBreakControls'
 import { lineBreakPreviewMatches, type LineBreakPreview } from './line-breaks'
 import { loadPrelayoutTheme, loadViewPreferences, savePrelayoutTheme, saveViewPreferences } from './view-preferences'
 import { ProjectLibrary } from './ProjectLibrary'
+import { nextProjectInList } from './project-list'
 import { loadRecentProjectIds, recentProjectsKey, rememberProjectOpen } from './recent-projects'
 import './styles.css'
 
@@ -115,7 +116,7 @@ function PrelayoutContent({ onExit, onReadyToLeave, themeToggle }: WorkbenchProp
     setBusy(true); setError('')
     try { await fn() } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
-  if (current) return <Workspace key={current.id} project={current} themeToggle={themeToggle} promptDetection={newProjectId === current.id} onReadyToLeave={onReadyToLeave} onExit={async () => {
+  if (current) return <Workspace key={current.id} project={current} nextProject={nextProjectInList(projects, current, projectQuery)} onOpenNext={setCurrent} themeToggle={themeToggle} promptDetection={newProjectId === current.id} onReadyToLeave={onReadyToLeave} onExit={async () => {
     try { localStorage.removeItem('pl-last-project') } catch { /* Optional resume preference. */ }
     setNewProjectId(null); setCurrent(null); await reload()
   }} />
@@ -148,7 +149,7 @@ function PrelayoutContent({ onExit, onReadyToLeave, themeToggle }: WorkbenchProp
   </main>
 }
 
-function Workspace({ project: initial, promptDetection, onExit, onReadyToLeave, themeToggle }: { project: Project; promptDetection: boolean; onExit: () => Promise<void>; onReadyToLeave?: (handler: () => Promise<boolean>) => void; themeToggle: ReactNode }) {
+function Workspace({ project: initial, nextProject, onOpenNext, promptDetection, onExit, onReadyToLeave, themeToggle }: { project: Project; nextProject?: Project; onOpenNext: (project: Project) => void; promptDetection: boolean; onExit: () => Promise<void>; onReadyToLeave?: (handler: () => Promise<boolean>) => void; themeToggle: ReactNode }) {
   const [modal, modalContext] = Modal.useModal()
   const [notices, noticesContext] = message.useMessage()
   const [project, setProject] = useState(initial)
@@ -181,6 +182,8 @@ function Workspace({ project: initial, promptDetection, onExit, onReadyToLeave, 
   const [inlineQuestionPending, setInlineQuestionPending] = useState(false)
   const exportGuard = useMemo(() => new ProjectExportGuard(), [])
   const operationCount = useRef(0)
+  const navigationPending = useRef(false)
+  const [leaving, setLeaving] = useState(false)
   const questionPendingChanged = useCallback((pending: boolean) => { exportGuard.setPending('questions', pending); setQuestionExportPending(pending) }, [exportGuard])
   const inlinePendingChanged = useCallback((pending: boolean) => { exportGuard.setPending('inline', pending); setInlineQuestionPending(pending) }, [exportGuard])
   const [questionsPage, setQuestionsPage] = useState(initial.pages[0].id)
@@ -212,7 +215,7 @@ function Workspace({ project: initial, promptDetection, onExit, onReadyToLeave, 
   const interacting = useRef(false)
   const interactionChanged = useCallback((value: boolean) => { interacting.current = value; if (value) setLineBreakPreview(null) }, [])
   useEffect(() => {
-    onReadyToLeave?.(async () => !busy && !interacting.current && await controller.flush())
+    onReadyToLeave?.(async () => !navigationPending.current && !busy && !interacting.current && await controller.flush())
     return () => onReadyToLeave?.(async () => true)
   }, [busy, controller, onReadyToLeave])
   const fileInput = useRef<HTMLInputElement>(null), importKind = useRef('bt')
@@ -272,6 +275,19 @@ function Workspace({ project: initial, promptDetection, onExit, onReadyToLeave, 
     operationCount.current += 1; exportGuard.invalidate()
     setBusy(true); setError('')
     try { await fn() } catch (e) { setError((e as Error).message) } finally { operationCount.current -= 1; setBusy(operationCount.current > 0) }
+  }
+  async function leaveWorkspace(open: () => void | Promise<void>) {
+    if (navigationPending.current || operationCount.current || interacting.current) return
+    navigationPending.current = true; setLeaving(true)
+    try {
+      await execute(async () => {
+        if (!await controller.flush()) {
+          if (![...controller.pages.values()].some(state => state.error)) throw new Error('文字尚未保存，請先處理保存錯誤或版本衝突。')
+          return
+        }
+        await open()
+      })
+    } finally { navigationPending.current = false; setLeaving(false) }
   }
   async function openGroupOrganizer() {
     if (!await controller.flush()) throw new Error('文字尚未保存，請先處理保存衝突')
@@ -614,7 +630,9 @@ function Workspace({ project: initial, promptDetection, onExit, onReadyToLeave, 
       {error && <Alert type="error" message={error} />}
     </Modal>
     <div id="pl-top-controls" className="pl-top-controls" hidden={!showTopControls}>
-      <header className="pl-toolbar"><div className="pl-title"><Button size="small" onClick={() => void execute(async () => { if (await controller.flush()) await onExit() })}>項目列表</Button><strong title={project.name}>{project.name}</strong><Tag color={errors.length ? 'red' : controller.dirty ? 'orange' : 'green'}>{saving ? '保存中' : controller.dirty ? '尚未保存' : '已保存'}</Tag></div>
+      <header className="pl-toolbar"><div className="pl-title"><Button size="small" disabled={busy} onClick={() => void leaveWorkspace(onExit)}>項目列表</Button><strong title={project.name}>{project.name}</strong><Tag color={errors.length ? 'red' : controller.dirty ? 'orange' : 'green'}>{saving ? '保存中' : controller.dirty ? '尚未保存' : '已保存'}</Tag>
+        {nextProject && <Button size="small" className="pl-next-project" title={`下一篇：${nextProject.name}`} disabled={busy || questionExportPending || inlineQuestionPending} loading={leaving} onClick={() => void leaveWorkspace(() => onOpenNext(nextProject))}><span>下一篇：{nextProject.name}</span></Button>}
+      </div>
         <Space size={4} wrap>
           <Popover open={moreToolsOpen} onOpenChange={setMoreToolsOpen} trigger="click" placement="bottomRight" title="匯入與準備" content={<div className="pl-more-tools"><Space size={4} wrap>
               {(['bt', 'labelplus', 'clean'] as const).filter((kind): boolean => kind !== 'clean' || showCleanUpload).map(kind => <Button size="small" key={kind} disabled={busy} onClick={() => { importKind.current = kind; if (fileInput.current) { fileInput.current.accept = kind === 'bt' ? '.json' : kind === 'labelplus' ? '.txt' : '.png,.jpg,.jpeg'; fileInput.current.multiple = kind === 'clean'; fileInput.current.click() } }}>{kind === 'bt' ? '開啟 Meo.json' : kind === 'labelplus' ? '匯入LP.txt' : '上傳去字圖'}</Button>)}
@@ -658,7 +676,7 @@ function Workspace({ project: initial, promptDetection, onExit, onReadyToLeave, 
         onReview={reviewed => void execute(() => setReviewed(reviewed))} onFinishAndNext={() => void execute(finishAndNext)} busy={busy || saving} focus={focus} onFocus={setFocus} />
     </div>
     {(error || errors.length > 0) && <Alert type="error" message={error || errors[0]} closable onClose={() => setError('')} />}
-    <div className="pl-layout" style={{ '--pl-background-opacity': backgroundOpacity } as CSSProperties}>
+    <div className="pl-layout" inert={leaving} style={{ '--pl-background-opacity': backgroundOpacity } as CSSProperties}>
       <ContinuousPages project={project} controller={controller} selection={selection} textPreview={activeLineBreakPreview} onSelect={select} onAdjust={adjust} zoom={zoom} onZoom={setZoom} compare={compare} clean={clean} difference={difference} differenceColor={differenceColor} differenceOpacity={differenceOpacity} showText={showText} showMeasure={showMeasure} jump={jump} onCurrent={currentPage} onMeasure={onMeasure} onPointer={pointerChanged} onFontWheel={fontWheel} onInteractionChange={interactionChanged} />
       <aside className="pl-inspector" aria-label="文字編輯">
         <div className="pl-inspector-title"><h2>文字編輯</h2><Tooltip title="雙擊頁面文字可原位編輯；Mac 也可用 ⌘＋單擊，並支援直排。Enter 換行；⌘／Ctrl＋Enter 完成；Esc 保存並結束編輯。"><button type="button" className="pl-help" aria-label="文字編輯說明">?</button></Tooltip></div>{state?.conflict && <Space wrap><Button onClick={() => void execute(() => controller.resolve(selection.page, true))}>保留我的草稿</Button><Button onClick={() => void execute(() => controller.resolve(selection.page, false))}>載入伺服器版</Button></Space>}

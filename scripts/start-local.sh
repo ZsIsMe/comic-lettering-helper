@@ -7,6 +7,8 @@ ACTION=start
 FOREGROUND=0
 FORCE_BUILD=0
 OPEN_BROWSER=0
+OPEN_CHROME=0
+ENABLE_LAN=0
 if [ -t 1 ]; then
   OPEN_BROWSER=1
 fi
@@ -21,6 +23,8 @@ usage() {
   ./scripts/start-local.sh --fg      前景執行
   ./scripts/start-local.sh --build   先重建 frontend/dist
   ./scripts/start-local.sh --open    啟動後開啟預排版頁
+  ./scripts/start-local.sh --open-chrome 使用 Google Chrome 開啟預排版頁
+  ./scripts/start-local.sh --lan     允許同一內網設備連線
   ./scripts/start-local.sh --no-open 不開瀏覽器
   ./scripts/start-local.sh stop      停止本機服務
   ./scripts/start-local.sh status    查看狀態
@@ -37,8 +41,10 @@ for arg in "$@"; do
     status) ACTION=status ;;
     --fg) FOREGROUND=1 ;;
     --build) FORCE_BUILD=1 ;;
-    --open) OPEN_BROWSER=1 ;;
+    --open) OPEN_BROWSER=1; OPEN_CHROME=0 ;;
+    --open-chrome) OPEN_BROWSER=1; OPEN_CHROME=1 ;;
     --no-open) OPEN_BROWSER=0 ;;
+    --lan) ENABLE_LAN=1 ;;
     -h|--help) usage; exit 0 ;;
     *)
       printf '未知參數：%s\n' "$arg" >&2
@@ -88,7 +94,10 @@ if [ -f "$LOCAL_ENV" ]; then
   set +a
 fi
 
-WEB_HOST=127.0.0.1
+WEB_HOST=${COMIC_WEB_HOST:-127.0.0.1}
+if [ "$ENABLE_LAN" -eq 1 ]; then
+  WEB_HOST=0.0.0.0
+fi
 WEB_PORT=${COMIC_WEB_PORT:-6008}
 DATA_ROOT=${COMIC_DATA_ROOT:-$APP_ROOT/var}
 RUN_ROOT=${COMIC_LOCAL_RUN_ROOT:-$APP_ROOT/var/run}
@@ -113,7 +122,11 @@ fi
 if [ -z "$DETECTION_CONFIG" ] && [ -f "$APP_ROOT/var/local/detection-models.json" ]; then
   DETECTION_CONFIG="$APP_ROOT/var/local/detection-models.json"
 fi
-BASE_URL="http://$WEB_HOST:$WEB_PORT"
+URL_HOST=$WEB_HOST
+if [ "$WEB_HOST" = "0.0.0.0" ]; then
+  URL_HOST=127.0.0.1
+fi
+BASE_URL="http://$URL_HOST:$WEB_PORT"
 PRELAYOUT_URL="$BASE_URL/#/prelayout"
 
 command_for_pid() {
@@ -122,7 +135,7 @@ command_for_pid() {
 
 is_our_server() {
   local command=$1
-  [[ "$command" == *uvicorn* && "$command" == *app.main:app* && "$command" == *"--port $WEB_PORT"* ]]
+  [[ " $command " == *" $UVICORN app.main:app --app-dir $APP_ROOT/backend "* && " $command " == *" --port $WEB_PORT "* ]]
 }
 
 running_pid() {
@@ -149,14 +162,77 @@ running_pid() {
 }
 
 print_urls() {
+  local address
   printf '本機工作台：%s/\n' "$BASE_URL"
   printf '預排版：%s\n' "$PRELAYOUT_URL"
   printf '邊緣塗白：%s/#/edgewhite\n' "$BASE_URL"
+  if [ "$WEB_HOST" = "0.0.0.0" ]; then
+    while IFS= read -r address; do
+      printf '內網預排版：http://%s:%s/#/prelayout\n' "$address" "$WEB_PORT"
+    done < <(/sbin/ifconfig | awk '
+      /^[a-z][a-z0-9]*:/ { split($1, names, ":"); interface = names[1] }
+      $1 == "inet" && interface ~ /^(en[0-9]+|bridge[0-9]+)$/ && !seen[$2]++ { print $2 }
+    ')
+  fi
+}
+
+open_prelayout() {
+  [ "$OPEN_BROWSER" -eq 1 ] || return 0
+  if [ "$OPEN_CHROME" -eq 1 ]; then
+    if ! open -b com.google.Chrome "$PRELAYOUT_URL"; then
+      printf '無法開啟 Google Chrome，請確認已安裝，或手動用 Chrome 打開 %s。\n' "$PRELAYOUT_URL" >&2
+      return 1
+    fi
+  else
+    open "$PRELAYOUT_URL"
+  fi
+}
+
+listener_addresses() {
+  lsof -a -p "$1" -nP -i4TCP:"$WEB_PORT" -sTCP:LISTEN -Fn 2>/dev/null | sed -n 's/^n//p'
+}
+
+require_exclusive_listener() {
+  local listeners
+  listeners=$(lsof -nP -i4TCP:"$WEB_PORT" -sTCP:LISTEN -t 2>/dev/null | sort -u)
+  if [ "$listeners" != "$1" ]; then
+    printf '埠 %s 同時由其他程序監聽，請先處理該服務再切換內網模式。\n' "$WEB_PORT" >&2
+    return 1
+  fi
+}
+
+require_idle_server() {
+  "$APP_ROOT/.venv/bin/python" - "$BASE_URL" <<'PY'
+import json
+import sys
+import urllib.request
+
+base = sys.argv[1]
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+try:
+    with opener.open(base + '/api/health', timeout=8) as response:
+        health = json.load(response)
+    if health.get('app') != 'ok' or 'active_job_id' not in health or 'gpu_owner' not in health:
+        raise ValueError('服務狀態無法確認')
+    if health['active_job_id'] is not None or health['gpu_owner'] is not None:
+        raise ValueError('工作台目前有活動任務，請待任務完成後再啟動內網模式')
+    with opener.open(base + '/api/jobs', timeout=8) as response:
+        jobs = json.load(response)
+    if any(job['state'] in {'queued', 'validating', 'running', 'packaging', 'abandoning'} for job in jobs):
+        raise ValueError('工作台目前有待處理任務，請待任務完成後再啟動內網模式')
+except Exception as error:
+    sys.stderr.write(f'無法切換內網模式：{error}。\n')
+    sys.exit(1)
+PY
 }
 
 stop_server() {
   local pid
   pid=$(running_pid || true)
+  if [ -n "${1:-}" ] && [ "$pid" != "$1" ]; then
+    printf '本機服務程序已變更，請重新啟動以切換內網模式。\n' >&2
+    return 1
+  fi
   if [ -z "${pid:-}" ]; then
     rm -f "$PID_FILE"
     printf '本機服務未在執行。\n'
@@ -263,7 +339,7 @@ wait_health() {
 }
 
 start_server() {
-  local pid extra_env
+  local pid extra_env addresses
   require_local_env || exit 1
   if [ ! -x "$UVICORN" ]; then
     printf '找不到 %s，請先建立本機 .venv。\n' "$UVICORN" >&2
@@ -275,15 +351,21 @@ start_server() {
   fi
   pid=$(running_pid || true)
   if [ -n "${pid:-}" ]; then
-    printf '本機服務已在執行（PID %s）。\n' "$pid"
-    print_urls
-    summarize_availability || true
-    if [ "$OPEN_BROWSER" -eq 1 ]; then
-      open "$PRELAYOUT_URL"
+    addresses=$(listener_addresses "$pid")
+    if [ "$WEB_HOST" != "0.0.0.0" ] || [ "$addresses" = "*:$WEB_PORT" ]; then
+      printf '本機服務已在執行（PID %s）。\n' "$pid"
+      print_urls
+      summarize_availability || true
+      open_prelayout
+      return 0
     fi
-    return 0
-  fi
-  if lsof -nP -iTCP:"$WEB_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    if [ "$addresses" != "127.0.0.1:$WEB_PORT" ]; then
+      printf '無法確認現有服務的監聽位址，請先檢查埠 %s 的服務。\n' "$WEB_PORT" >&2
+      return 1
+    fi
+    require_exclusive_listener "$pid" || return 1
+    require_idle_server || return 1
+  elif lsof -nP -iTCP:"$WEB_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
     printf '埠 %s 已被其他程序占用。\n' "$WEB_PORT" >&2
     lsof -nP -iTCP:"$WEB_PORT" -sTCP:LISTEN >&2 || true
     exit 1
@@ -293,6 +375,12 @@ start_server() {
   if [ "$FORCE_BUILD" -eq 1 ] || [ ! -f "$APP_ROOT/frontend/dist/index.html" ]; then
     printf '正在建置前端…\n'
     npm --prefix "$APP_ROOT/frontend" run build
+  fi
+  if [ -n "${pid:-}" ]; then
+    require_exclusive_listener "$pid" || return 1
+    require_idle_server || return 1
+    printf '正在將本機服務切換為內網模式…\n'
+    stop_server "$pid" || return 1
   fi
 
   extra_env=(
@@ -391,9 +479,7 @@ PY
   print_urls
   printf '日誌：%s\n' "$LOG_FILE"
   summarize_availability || true
-  if [ "$OPEN_BROWSER" -eq 1 ]; then
-    open "$PRELAYOUT_URL"
-  fi
+  open_prelayout
 }
 
 case "$ACTION" in

@@ -11,7 +11,7 @@ function load(file) {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText
   const module = { exports: {} }
-  new Function('require', 'module', 'exports', code)(name => name === './api' ? load('api.ts') : require(name), module, module.exports)
+  new Function('require', 'module', 'exports', code)(name => name.startsWith('./') ? load(`${name.slice(2)}.ts`) : require(name), module, module.exports)
   return module.exports
 }
 const project = {
@@ -68,6 +68,18 @@ test('full list sorts names naturally regardless of latest edit time and leaves 
   const { tree } = setup({ projects: items })
   assert.deepEqual(names(section(tree, '全部項目')), ['漫畫2', '漫畫10', '漫畫164'])
   assert.deepEqual(items.map(p => p.id), ['ten', 'hundred', 'two'])
+})
+
+test('next project follows filtered natural order and includes a newly created current project', () => {
+  const { nextProjectInList } = load('project-list.ts')
+  const two = { ...project, id: 'two', name: '漫畫2' }
+  const ten = { ...project, id: 'ten', name: '漫畫10' }
+  const other = { ...project, id: 'other', name: '別部3' }
+  const projects = [ten, other]
+  assert.equal(nextProjectInList(projects, two, '  漫畫  '), ten)
+  assert.equal(nextProjectInList([two, ten, other], ten, '漫畫'), undefined)
+  assert.equal(nextProjectInList([two, ten, other], other, '漫畫'), undefined)
+  assert.deepEqual(projects, [ten, other])
 })
 
 test('recent section preserves opened order, deduplicates IDs, skips deleted projects and stops at three', () => {

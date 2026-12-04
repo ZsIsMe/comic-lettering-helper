@@ -4,7 +4,7 @@ import type { EditorState } from './editor-state'
 import { selectionOrder, selectionPages, type Selection } from './geometry'
 import { questionReferences, type TextReference } from './question-references'
 import { appendQuestionRecord, deleteQuestionRecord, readQuestionRecords, updateQuestionRecord, type QuestionRecord } from './question-record-store'
-import type { Project } from './types'
+import { type Project, uuid } from './types'
 import './question-records.css'
 
 type PendingWrite = { kind: 'add'; record: QuestionRecord; selection: Selection }
@@ -78,7 +78,7 @@ export function InlineQuestionRecord({ project, controller, selection, onSaved, 
     const pages = new Map([...controller.pages].map(([id, state]) => [id, state.data]))
     const texts = questionReferences(project, pages, selectionPages(selection), selectionOrder(selection))
     if (!texts.length) return
-    void submit({ kind: 'add', record: { id: crypto.randomUUID(), note: note.trim(), texts, createdAt: now, updatedAt: now }, selection })
+    void submit({ kind: 'add', record: { id: uuid(), note: note.trim(), texts, createdAt: now, updatedAt: now }, selection })
   }
   const locked = saving || retry
   return <section className="pl-question-sidebar">
