@@ -631,9 +631,7 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
       {error && <Alert type="error" message={error} />}
     </Modal>
     <div id="pl-top-controls" className="pl-top-controls" hidden={!showTopControls}>
-      <header className="pl-toolbar"><div className="pl-title"><Button size="small" disabled={busy} onClick={() => void leaveWorkspace(onExit)}>項目列表</Button><strong title={project.name}>{project.name}</strong><Tag color={errors.length ? 'red' : controller.dirty ? 'orange' : 'green'}>{saving ? '保存中' : controller.dirty ? '尚未保存' : '已保存'}</Tag>
-        {nextProject && <Button size="small" className="pl-next-project" title={`下一篇：${nextProject.name}`} disabled={busy || questionExportPending || inlineQuestionPending} loading={leaving} onClick={() => void leaveWorkspace(() => onOpenNext(nextProject))}><span>下一篇：{nextProject.name}</span></Button>}
-      </div>
+      <header className="pl-toolbar"><div className="pl-title"><Button size="small" disabled={busy} onClick={() => void leaveWorkspace(onExit)}>項目列表</Button><strong title={project.name}>{project.name}</strong><Tag color={errors.length ? 'red' : controller.dirty ? 'orange' : 'green'}>{saving ? '保存中' : controller.dirty ? '尚未保存' : '已保存'}</Tag></div>
         <Space size={4} wrap>
           <Popover open={moreToolsOpen} onOpenChange={setMoreToolsOpen} trigger="click" placement="bottomRight" title="匯入與準備" content={<div className="pl-more-tools"><Space size={4} wrap>
               {(['bt', 'labelplus', 'clean'] as const).filter((kind): boolean => kind !== 'clean' || showCleanUpload).map(kind => <Button size="small" key={kind} disabled={busy} onClick={() => { importKind.current = kind; if (fileInput.current) { fileInput.current.accept = kind === 'bt' ? '.json' : kind === 'labelplus' ? '.txt' : '.png,.jpg,.jpeg'; fileInput.current.multiple = kind === 'clean'; fileInput.current.click() } }}>{kind === 'bt' ? '開啟 Meo.json' : kind === 'labelplus' ? '匯入LP.txt' : '上傳去字圖'}</Button>)}
@@ -682,7 +680,10 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
               <label className="pl-opacity-slider" title="差異高亮透明度">高亮透明度<input aria-label="差異高亮透明度" type="range" min="0" max="100" step="1" value={Math.round(differenceOpacity * 100)} disabled={!hasClean} onChange={event => setDifferenceOpacity(Number(event.target.value) / 100)} /><output>{Math.round(differenceOpacity * 100)}%</output></label>
       </Space></div>
       <PageNavigation pages={project.pages} current={current} range={range} onRange={setRange} onGo={go} reviewed={isReviewed}
-        onReview={reviewed => void execute(() => setReviewed(reviewed))} onFinishAndNext={() => void execute(finishAndNext)} busy={busy || saving} focus={focus} onFocus={setFocus} />
+        onReview={reviewed => void execute(() => setReviewed(reviewed))} onFinishAndNext={() => void execute(finishAndNext)} busy={busy || saving} focus={focus} onFocus={setFocus}
+        nextProjectAction={nextProject && <Button size="small" className="pl-next-project" title={`下一篇：${nextProject.name}`}
+          disabled={busy || questionExportPending || inlineQuestionPending} loading={leaving}
+          onClick={() => void leaveWorkspace(() => onOpenNext(nextProject))}><span>下一篇：{nextProject.name}</span></Button>} />
     </div>
     {(error || errors.length > 0) && <Alert type="error" message={error || errors[0]} closable onClose={() => setError('')} />}
     <div className="pl-layout" inert={leaving} style={{ '--pl-background-opacity': backgroundOpacity } as CSSProperties}>

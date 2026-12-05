@@ -1,13 +1,14 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Button, Input, InputNumber } from 'antd'
 import type { Page } from './types'
 
 export type PageRange = [number, number]
 
-export function PageNavigation({ pages, current, range, onRange, onGo, reviewed, onReview, onFinishAndNext, busy, focus, onFocus, reviewControls = true }: {
+export function PageNavigation({ pages, current, range, onRange, onGo, reviewed, onReview, onFinishAndNext, busy, focus, onFocus, reviewControls = true, nextProjectAction }: {
   pages: Page[]; current: string; range: PageRange; onRange: (range: PageRange) => void; onGo: (id: string) => void;
   reviewed: (page: Page) => boolean; onReview: (reviewed: boolean) => void; onFinishAndNext: () => void;
   busy: boolean; reviewControls?: boolean; focus: boolean; onFocus: (value: boolean) => void;
+  nextProjectAction?: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false)
   const [search, setSearch] = useState('')
@@ -48,6 +49,7 @@ export function PageNavigation({ pages, current, range, onRange, onGo, reviewed,
         <strong>{String(index + 1).padStart(2, '0')} / {pages.length}</strong>
         <Button size="small" aria-label="下一頁" disabled={nextNumber > range[1]} title="下一頁" onClick={() => adjacent(1)}>›</Button>
         <span className="pl-page-nav-name" title={currentPage?.name}>{currentPage?.name}</span>
+        {nextProjectAction}
       </div>
       <div className="pl-page-nav-actions">{reviewControls && <span className="pl-page-nav-progress" title={`範圍 ${range[0]}–${range[1]}`}>完成 {complete}/{within.length}<span className="pl-page-nav-scope"> · 範圍 {range[0]}–{range[1]}</span></span>}
         {reviewControls && <><Button size="small" disabled={busy || !currentPage || !currentInRange} onClick={() => onReview(!currentReviewed)}>{currentReviewed ? '取消完成' : '標記完成'}</Button>

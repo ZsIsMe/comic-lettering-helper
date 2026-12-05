@@ -69,8 +69,6 @@
 .pl-compact-workspace .pl-title strong{font-size:13px;max-width:24vw}
 .pl-compact-workspace .pl-title .ant-tag{margin-inline-end:0;font-size:11px;line-height:20px}
 .pl-compact-workspace .pl-title>.ant-btn,.pl-compact-workspace .pl-title>.ant-tag{flex-shrink:0}
-.pl-compact-workspace .pl-title .pl-next-project{flex-shrink:1;min-width:0;max-width:30vw}
-.pl-next-project>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pl-compact-workspace .pl-toolbar .ant-btn,.pl-compact-workspace .pl-tool-row .ant-btn{font-size:12px;padding-inline:7px}
 .pl-compact-workspace .pl-tool-row{padding:3px 8px;flex:none}
 .pl-compact-workspace .pl-tool-row .ant-checkbox-wrapper{font-size:12px;margin-inline-start:0}
@@ -82,7 +80,9 @@
 .pl-compact-workspace .pl-page-nav-position strong{font-size:12px}
 .pl-compact-workspace .pl-page-nav-name{max-width:110px;font-size:11px}
 .pl-compact-workspace .pl-page-navigation .ant-btn{font-size:12px;padding-inline:6px}
-.pl-compact-workspace .pl-page-nav-position .ant-btn{min-width:24px;font-size:18px;line-height:20px;padding-inline:4px}
+.pl-compact-workspace .pl-page-nav-position .ant-btn:not(.pl-next-project){min-width:24px;font-size:18px;line-height:20px;padding-inline:4px}
+.pl-page-nav-position .pl-next-project{min-width:0;max-width:36vw}
+.pl-next-project>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pl-more-tools{width:min(460px,calc(100vw - 48px));font-size:12px}
 .pl-more-tools section+section{border-top:1px solid var(--pl-ui-border-subtle,#e3dbcf);margin-top:10px;padding-top:8px}
 .pl-more-tools h3{font-size:12px;margin:0 0 6px;color:var(--pl-ui-muted,#73695e)}
