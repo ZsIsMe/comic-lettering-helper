@@ -166,6 +166,8 @@ Option／Alt＋滾輪也可增減字級 2；普通滾輪上下捲動，⌘／Ctr
 
 ### 預排版模型與配套資產
 
+預排版的模型與隔離推理環境由交付方準備。開發者可用 `python deploy/setup-prelayout-models.py --apply` 補齊服務所選後端的固定版本資產，再用 `python deploy/verify.py --app-root . --prelayout-only` 檢查模型、SHA-256、推理 Python 及其套件。有預排版功能的鏡像在發布前執行 `deploy/verify.py --with-prelayout`。配置與無卡驗收見 [部署說明](docs/DEPLOYMENT.md#預排版依賴與鏡像驗收)。
+
 權重、模型快取、OCR 校準字型與推理環境放在工程外的 `/root/models/comic-prelayout/`，或以 `COMIC_PRELAYOUT_MODEL_ROOT` 指定目錄。新 OCR 任務需要 CTD、下表的 Noto 字型與墨跡指標，以及 `manga-ocr-charspot-small/` 內的官方模型、`config.json`、`vocab.json` 和 Python package。CharSpot 固定使用 revision `72ca29202673880ca9c67b1c02c107535be4472b`，完整資產與授權見[模型說明](docs/MODEL_GUIDE.md)。本機 CTD 使用 MPS，CharSpot 以明確的 `COMIC_PRELAYOUT_CHARSPOT_DEVICE=cpu` 使用 ONNX。CUDA 部署可設定 `cuda`，仍需實機驗收。
 
 以下保留 mit48 配套及共用資產的固定校驗值。字表與墨跡指標可從 [`assets/prelayout/`](assets/prelayout/) 取得，來源相對路徑相對於原 `comic-text-detector` 工程。

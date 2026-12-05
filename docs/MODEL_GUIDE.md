@@ -94,6 +94,8 @@ Linux 可用 `sha256sum <檔案>`，macOS 可用 `shasum -a 256 <檔案>`。連�
 
 ## 推理環境與驗收
 
+開發者可執行 `python deploy/setup-prelayout-models.py` 列出缺少或雜湊不符的檔案，加入 `--apply` 補齊缺項。依 `COMIC_PRELAYOUT_MODEL_ROOT` 和 `COMIC_PRELAYOUT_CHARSPOT_DEVICE` 選擇目標及執行後端，也可明確傳入 `--model-root` 和 `--ocr-device`。`--with-mangalens` 另外準備氣泡模型，`--source-dir` 可使用離線素材來源。
+
 兩個流程使用各自的 Python 環境；不要把依賴裝進 ComfyUI 或 Web 的 `.venv`。RF 依賴與明示的 pyDeprecate metadata 例外見 [DETECTION_MODELS.md](DETECTION_MODELS.md)；預排版來源依賴見 [requirements-prelayout.txt](../backend/requirements-prelayout.txt)。這份預排版清單源於本機，Linux/CUDA 環境需另外記錄實際安裝版本並驗收。
 
 無卡開機可以上傳、校驗、安裝依賴及載入來源核心；不能據此宣稱 GPU 推理已通過。預排版無卡預檢（不帶 `--require-cuda`，不執行推理）：

@@ -26,7 +26,18 @@ else
 fi
 
 "$APP_ROOT/.venv/bin/python" "$APP_ROOT/deploy/setup-models.py" --comfy-root "$COMFY_ROOT" --apply
-"$APP_ROOT/.venv/bin/python" "$APP_ROOT/deploy/verify.py" --app-root "$APP_ROOT" --comfy-root "$COMFY_ROOT"
+(
+  if [ -f "$APP_ROOT/.env" ]; then
+    set -a
+    source "$APP_ROOT/.env"
+    set +a
+  fi
+  VERIFY_PRELAYOUT=()
+  if [[ -n ${COMIC_PRELAYOUT_PYTHON:-} || -n ${COMIC_PRELAYOUT_MODEL_ROOT:-} ]]; then
+    VERIFY_PRELAYOUT=(--with-prelayout)
+  fi
+  "$APP_ROOT/.venv/bin/python" "$APP_ROOT/deploy/verify.py" --app-root "$APP_ROOT" --comfy-root "$COMFY_ROOT" "${VERIFY_PRELAYOUT[@]}"
+)
 
 if [[ $(id -u) -eq 0 ]]; then
   install -m 0755 "$APP_ROOT/deploy/autodl-start.sh" /etc/autodl.sh

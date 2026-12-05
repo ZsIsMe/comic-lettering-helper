@@ -10,6 +10,22 @@ PYTHONPATH=backend /path/to/inference/python -m prelayout_core.check --model-roo
 
 CUDA 環境以 `--device cuda --ocr-device cuda --require-cuda` 驗證，並執行真實推理驗收。更新服務前依既有規則確認無活動任務，再重啟 6008 讀入引擎設定。mit48 推理入口已停用，設為該引擎或執行舊 mit48 任務時會明確回報。已完成的舊量測繼續可讀，已有項目需重新建立 CharSpot 偵測及明確套用才能取得新字級。
 
+## 預排版依賴與鏡像驗收
+
+由開發者先選用符合目標環境的 PyTorch／torchvision，在隔離環境安裝 `backend/requirements-prelayout.txt`，再按 6008 的配置準備及驗證資產。下面示範 CUDA 交付環境。
+
+```bash
+export COMIC_PRELAYOUT_MODEL_ROOT=/root/models/comic-prelayout
+export COMIC_PRELAYOUT_PYTHON=/root/comic-prelayout-venv/bin/python
+export COMIC_PRELAYOUT_DEVICE=cuda
+python deploy/setup-prelayout-models.py --apply
+python deploy/verify.py --app-root "$PWD" --prelayout-only
+```
+
+資產工具預設只查檔案與雜湊，`--apply` 才安裝驗證通過的缺項。已有檔案會重新校驗，內容不符時保留現況並列出路徑。離線建置時可加 `--source-dir` 使用預先下載的同名資產。需要 MangaLens 時加 `--with-mangalens`，並用 `COMIC_MANGALENS_MODEL` 或 `COMIC_DETECTION_CONFIG` 設定目標位置。
+
+含預排版功能的完整鏡像以原有 `deploy/verify.py` 參數加上 `--with-prelayout` 驗收。`deploy/install-app.sh` 會在配置了預排版模型目錄或推理 Python 時執行此檢查，沿用應用 `.env`。依賴檢查可在無卡環境完成，核對模型、套件與所選 PyTorch 後端；另在目標 GPU 上執行真實推理。模型資產的來源與授權見 [模型說明](MODEL_GUIDE.md)。
+
 ## OCR 原文匯出
 
 同步更新預排版 worker、6008 後端和正式前端資產。服務空閒時重啟 6008，再完成一輪「OCR 對齊逐字計算」。核對偵測輸出保留 `measure_ocr.json`，並從「匯入與準備」下載 `OCR_LP.txt` 和 `OCR_Meo.json`。兩份文件須保留同一批頁面、框號、識別原文及可確認的框內換行。驗收也涵蓋 CTD 判為單行、但逐字座標呈現多行列的舊偵測結果。缺少原文檔時下載會提示重跑。

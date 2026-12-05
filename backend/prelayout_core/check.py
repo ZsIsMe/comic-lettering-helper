@@ -18,9 +18,13 @@ ASSETS = {
 }
 
 
-def check(root, method='ocr_aligned', require_cuda=False, device=None, ocr_engine=None, ocr_device=None):
+def check(root, method='ocr_aligned', require_cuda=False, device=None, ocr_engine=None, ocr_device=None,
+          dependencies_only=False):
     root = Path(root).resolve()
-    report = {'python': sys.version.split()[0], 'method': method, 'assets': {}, 'packages': {}, 'errors': []}
+    report = {'python': sys.version.split()[0], 'method': method, 'assets': {}, 'packages': {}, 'errors': [],
+              'dependencies_only': dependencies_only}
+    if dependencies_only and require_cuda:
+        report['errors'].append('--dependencies-only 不可與 --require-cuda 同用')
     if require_cuda and device not in (None, 'cuda'):
         report['errors'].append('--require-cuda 不可與其他設備合用')
     requested = 'cuda' if require_cuda else device
@@ -59,13 +63,22 @@ def check(root, method='ocr_aligned', require_cuda=False, device=None, ocr_engin
             report['errors'].append(f'推理依賴 {module}：{exc}')
     try:
         import torch
-        report['cuda_available'] = torch.cuda.is_available()
         report['torch_cuda'] = torch.version.cuda
-        report['mps_available'] = hasattr(torch.backends, 'mps') and torch.backends.mps.is_available()
-        if requested == 'cuda' and not report['cuda_available']: report['errors'].append('CUDA 不可用；未切換 CPU')
-        if requested == 'mps' and not report['mps_available']: report['errors'].append('MPS 不可用；未切換 CPU')
-        if method == 'ocr_aligned' and ocr_device == 'cuda' and not report['cuda_available']:
-            report['errors'].append('OCR CUDA 不可用；未切換 CPU')
+        if dependencies_only:
+            report['cuda_available'] = None
+            report['mps_available'] = None
+            report['mps_built'] = hasattr(torch.backends, 'mps') and torch.backends.mps.is_built()
+            if (requested == 'cuda' or method == 'ocr_aligned' and ocr_device == 'cuda') and not torch.version.cuda:
+                report['errors'].append('推理 Python 的 PyTorch 缺少 CUDA 支援')
+            if requested == 'mps' and not report['mps_built']:
+                report['errors'].append('推理 Python 的 PyTorch 缺少 MPS 支援')
+        else:
+            report['cuda_available'] = torch.cuda.is_available()
+            report['mps_available'] = hasattr(torch.backends, 'mps') and torch.backends.mps.is_available()
+            if requested == 'cuda' and not report['cuda_available']: report['errors'].append('CUDA 不可用；未切換 CPU')
+            if requested == 'mps' and not report['mps_available']: report['errors'].append('MPS 不可用；未切換 CPU')
+            if method == 'ocr_aligned' and ocr_device == 'cuda' and not report['cuda_available']:
+                report['errors'].append('OCR CUDA 不可用；未切換 CPU')
     except ImportError:
         report['cuda_available'] = False
     if not report['errors']:
@@ -92,11 +105,14 @@ def main():
     parser.add_argument('--model-root', type=Path, default=Path(os.getenv('COMIC_PRELAYOUT_MODEL_ROOT', '/root/models/comic-prelayout')))
     parser.add_argument('--method', choices=['fixed', 'single_char', 'ocr_aligned'], default='ocr_aligned')
     parser.add_argument('--require-cuda', action='store_true')
+    parser.add_argument('--dependencies-only', action='store_true',
+                        help='Verify assets, imports and backend build without probing a physical GPU')
     parser.add_argument('--device', choices=['cuda', 'mps'], help='Explicit GPU backend; no CPU fallback')
     parser.add_argument('--ocr-engine', choices=['charspot', 'mit48'], help='Explicit OCR engine, otherwise use server setting')
     parser.add_argument('--ocr-device', choices=['cpu', 'cuda'], help='CharSpot backend, independent of CTD device')
     args = parser.parse_args()
-    report = check(args.model_root, args.method, args.require_cuda, args.device, args.ocr_engine, args.ocr_device)
+    report = check(args.model_root, args.method, args.require_cuda, args.device, args.ocr_engine, args.ocr_device,
+                   dependencies_only=args.dependencies_only)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if report['ok'] else 1
 
