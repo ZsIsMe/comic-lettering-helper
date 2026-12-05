@@ -6,6 +6,24 @@ import { readEditableText } from './editable-text'
 import { splitTextItem, splitTextParts, type TextBounds } from './split-text'
 import { setDisplayText } from './display-runs'
 
+function editableLines(document: Document, text: string) {
+  return text.split('\n').map(text => {
+    const line = document.createElement('div')
+    line.append(text ? document.createTextNode(text) : document.createElement('br'))
+    return line
+  })
+}
+
+function caretAtPoint(node: HTMLElement, { x, y }: { x: number; y: number }) {
+  const document = node.ownerDocument as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+  }
+  const position = document.caretPositionFromPoint?.(x, y)
+  if (position && node.contains(position.offsetNode)) return { node: position.offsetNode, offset: position.offset }
+  const range = document.caretRangeFromPoint?.(x, y)
+  if (range && node.contains(range.startContainer)) return { node: range.startContainer, offset: range.startOffset }
+}
+
 // The browser owns this DOM while typing, including its selection and IME range.
 // Never reconcile editable children on React renders or during composition.
 export function InlineTextEditor({ item, page, controller, point, onFinish, pageWidth, scale, onSplit }: {
@@ -25,14 +43,16 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
 
   useLayoutEffect(() => {
     const node = element.current!
+    const document = node.ownerDocument
     const token = lifetime.current
     const currentGeneration = ++token.generation
     const { item: original, point, onFinish } = initial.current
+    const originalText = original.text.replace(/\r\n?/g, '\n')
     const read = () => readEditableText(node).text
-    const selectionOffsets = (): [number, number] | null => {
-      const selection = window.getSelection()
+    const selectionOffsets = (map?: ReturnType<typeof readEditableText>): [number, number] | null => {
+      const selection = document.getSelection()
       if (!selection?.anchorNode || !selection.focusNode || !node.contains(selection.anchorNode) || !node.contains(selection.focusNode)) return null
-      const map = readEditableText(node)
+      map ??= readEditableText(node)
       return [map.offsetAt(selection.anchorNode, selection.anchorOffset), map.offsetAt(selection.focusNode, selection.focusOffset)]
     }
     const validSelection = (offsets: [number, number] | null) => {
@@ -44,7 +64,8 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
     document.addEventListener('selectionchange', inspectSelection)
     let ended = false
     let lastText = original.text
-    node.textContent = original.text + (original.text.endsWith('\n') ? '\n' : '')
+    let hasNativeEdit = false, restoringUndoGroup = false
+    node.replaceChildren(...editableLines(document, originalText))
     const session = controller.beginTextDraft(page, () => finish.current())
     finish.current = (cancel = false, focusPage = false) => {
       if (ended) return
@@ -58,7 +79,169 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
       if (focusPage) node.closest<HTMLElement>('.pl-viewport')?.focus({ preventScroll: true })
       onFinish()
     }
-    changed.current = () => { lastText = read(); session.change(lastText !== original.text) }
+    changed.current = () => {
+      if (restoringUndoGroup) return
+      lastText = read()
+      session.change(lastText !== original.text)
+    }
+    const recordNativeEdit = (event: Event) => {
+      if (event.isTrusted) hasNativeEdit = true
+    }
+    const navigator = document.defaultView?.navigator
+    const separateUndoGroup = (map: ReturnType<typeof readEditableText>) => {
+      // WebKit can join a scripted edit to earlier typing. Replaying this
+      // editor's native step first closes that group without changing the text.
+      if (navigator?.vendor !== 'Apple Computer, Inc.' || !hasNativeEdit || map.text === originalText
+        || !document.execCommand || !document.queryCommandEnabled?.('undo')) return map
+      restoringUndoGroup = true
+      try {
+        if (document.execCommand('undo')) document.execCommand('redo')
+      } finally {
+        restoringUndoGroup = false
+      }
+      const restored = readEditableText(node)
+      if (restored.text === map.text) return restored
+      node.replaceChildren(...editableLines(document, map.text))
+      return readEditableText(node)
+    }
+    const selectOffsets = (map: ReturnType<typeof readEditableText>, start: number, end = start) => {
+      const anchor = map.pointAt(start), focus = map.pointAt(end)
+      document.getSelection()?.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset)
+    }
+    const replaceSelection = (
+      text: string, command: 'insertText' | 'insertParagraph' | 'insertHTML',
+      map: ReturnType<typeof readEditableText>, start: number, end: number,
+    ) => {
+      const html = command === 'insertHTML' ? document.createElement('div') : null
+      html?.append(...editableLines(document, text))
+      if (document.execCommand?.(command, false, html?.innerHTML ?? text)) return
+
+      node.replaceChildren(...editableLines(document, map.text.slice(0, start) + text + map.text.slice(end)))
+      selectOffsets(readEditableText(node), start + text.length)
+      resetVerticalCaret(node)
+      changed.current()
+    }
+    // A trailing empty line already gives the native editor a DIV to retain.
+    const needsFirstBlock = (text: string, start: number, end: number) =>
+      start === 0 && end === text.length && start !== end && !text.endsWith('\n')
+    const replaceWithPlainText = (text: string, map: ReturnType<typeof readEditableText>, start: number, end: number) => {
+      // Native insertText preserves undo, but a full replacement beginning
+      // with a newline leaves the first BR outside its block.
+      const command = needsFirstBlock(map.text, start, end) && text.startsWith('\n') ? 'insertHTML' : 'insertText'
+      replaceSelection(text, command, map, start, end)
+    }
+    const beforeInput = (event: InputEvent) => {
+      if (composing.current || event.isComposing) return
+      const { inputType } = event
+      if (inputType.startsWith('format') || ['insertOrderedList', 'insertUnorderedList', 'insertHorizontalRule', 'insertLink'].includes(inputType)) {
+        event.preventDefault()
+        return
+      }
+      const lineBreak = inputType === 'insertLineBreak'
+      const paragraph = inputType === 'insertParagraph'
+      const deleting = inputType.startsWith('delete')
+      if (!lineBreak && !paragraph && !deleting) return
+      if (paragraph && document.getSelection()?.isCollapsed) return
+      let map = readEditableText(node)
+      const offsets = selectionOffsets(map)
+      if (!offsets) return
+      let start = Math.min(...offsets), end = Math.max(...offsets)
+      const collapsedDeletion = deleting && start === end
+      if (collapsedDeletion) {
+        if (!map.text || map.text.endsWith('\n')) return
+        const target = event.getTargetRanges?.()[0]
+        if (target) {
+          if (!node.contains(target.startContainer) || !node.contains(target.endContainer)) return
+          start = map.offsetAt(target.startContainer, target.startOffset)
+          end = map.offsetAt(target.endContainer, target.endOffset)
+        } else {
+          // Without a target range, a directional deletion at the edge of a
+          // single code point is the only case we can infer with certainty.
+          const towardText = (start === 0 && inputType.endsWith('Forward'))
+            || (end === map.text.length && inputType.endsWith('Backward'))
+          if (!towardText || [...map.text].length !== 1) return
+          start = 0
+          end = map.text.length
+        }
+      }
+      const preserveFirstBlock = needsFirstBlock(map.text, start, end)
+      if (!lineBreak && !preserveFirstBlock) return
+      event.preventDefault()
+      if (collapsedDeletion) {
+        map = separateUndoGroup(map)
+        selectOffsets(map, start, end)
+      }
+      // Replacing the whole selection natively leaves an unwrapped BR, which
+      // the browser later turns into a bare first line or an inline break.
+      replaceSelection(deleting ? '' : '\n', preserveFirstBlock ? 'insertHTML' : 'insertParagraph', map, start, end)
+    }
+    const insertPlainText = (value: string) => {
+      if (composing.current || !value) return
+      const map = readEditableText(node)
+      const offsets = selectionOffsets(map)
+      if (!offsets) return
+      const start = Math.min(...offsets), end = Math.max(...offsets)
+      const text = value.replace(/\r\n?/g, '\n')
+      replaceWithPlainText(text, map, start, end)
+    }
+    const paste = (event: ClipboardEvent) => {
+      event.preventDefault()
+      insertPlainText(event.clipboardData?.getData('text/plain') || '')
+    }
+    let dragged: { start: number; end: number; original: string } | undefined
+    const dragStart = () => {
+      dragged = undefined
+      if (composing.current) return
+      const map = readEditableText(node), offsets = selectionOffsets(map)
+      if (!offsets || offsets[0] === offsets[1]) return
+      dragged = { start: Math.min(...offsets), end: Math.max(...offsets), original: map.text }
+    }
+    const dragEnd = () => { dragged = undefined }
+    const mac = /Mac|iPhone|iPad|iPod/.test(navigator?.platform ?? '')
+    const copyDrag = (event: DragEvent) => event.dataTransfer?.dropEffect === 'copy' || (mac ? event.altKey : event.ctrlKey)
+    const dragOver = (event: DragEvent) => {
+      const data = event.dataTransfer
+      if (composing.current || !data?.types.includes('text/plain')) return
+      event.preventDefault()
+      if (dragged) data.dropEffect = copyDrag(event) ? 'copy' : 'move'
+    }
+    const drop = (event: DragEvent) => {
+      event.preventDefault()
+      if (composing.current) return
+      const caret = caretAtPoint(node, { x: event.clientX, y: event.clientY })
+      if (!caret) return
+      const map = readEditableText(node)
+      const destination = map.offsetAt(caret.node, caret.offset)
+      const source = dragged
+      dragged = undefined
+      if (source && source.original !== map.text) return
+      const copy = copyDrag(event)
+      const text = source ? map.text.slice(source.start, source.end) : event.dataTransfer?.getData('text/plain')
+      if (!text) return
+      if (source && !copy && destination >= source.start && destination <= source.end) return
+      node.focus({ preventScroll: true })
+      if (!source || copy) {
+        selectOffsets(map, destination)
+        replaceWithPlainText(text.replace(/\r\n?/g, '\n'), map, destination, destination)
+        return
+      }
+      // Rotate the affected span in a single native edit so undo restores the move.
+      const before = destination < source.start
+      const start = before ? destination : source.start, end = before ? source.end : destination
+      const replacement = before ? text + map.text.slice(destination, source.start) : map.text.slice(source.end, destination) + text
+      const current = separateUndoGroup(map)
+      selectOffsets(current, start, end)
+      replaceWithPlainText(replacement, current, start, end)
+      selectOffsets(readEditableText(node), before ? destination + text.length : destination)
+    }
+    // React's onBeforeInput does not expose all native input types.
+    node.addEventListener('beforeinput', beforeInput)
+    node.addEventListener('input', recordNativeEdit)
+    node.addEventListener('paste', paste)
+    node.addEventListener('dragstart', dragStart)
+    node.addEventListener('dragover', dragOver)
+    node.addEventListener('dragend', dragEnd)
+    node.addEventListener('drop', drop)
     const measure = (text: string): TextBounds => {
       const probe = node.cloneNode(false) as HTMLElement
       const computed = getComputedStyle(node)
@@ -100,28 +283,27 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
     }
     node.focus({ preventScroll: true })
     // Native hit testing also handles vertical text, scene scaling and rotation.
-    const documentWithCaret = document as Document & {
-      caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
-    }
-    const position = documentWithCaret.caretPositionFromPoint?.(point.x, point.y)
-    const hit = document.caretRangeFromPoint?.(point.x, point.y)
-    const range = document.createRange()
-    if (position && node.contains(position.offsetNode)) range.setStart(position.offsetNode, position.offset)
-    else if (hit && node.contains(hit.startContainer)) range.setStart(hit.startContainer, hit.startOffset)
-    else { range.selectNodeContents(node); range.collapse(false) }
-    range.collapse(true)
-    const selection = window.getSelection()
-    selection?.removeAllRanges(); selection?.addRange(range)
+    const map = readEditableText(node)
+    const hit = caretAtPoint(node, point)
+    const caret = map.pointAt(hit ? map.offsetAt(hit.node, hit.offset) : map.text.length)
+    document.getSelection()?.setPosition(caret.node, caret.offset)
     const finishSession = finish.current
     return () => {
       document.removeEventListener('selectionchange', inspectSelection)
+      node.removeEventListener('beforeinput', beforeInput)
+      node.removeEventListener('input', recordNativeEdit)
+      node.removeEventListener('paste', paste)
+      node.removeEventListener('dragstart', dragStart)
+      node.removeEventListener('dragover', dragOver)
+      node.removeEventListener('dragend', dragEnd)
+      node.removeEventListener('drop', drop)
       session.end()
       // React StrictMode replays effects without leaving the editor.
       queueMicrotask(() => { if (token.generation === currentGeneration) finishSession() })
     }
   }, [controller, page])
 
-  return <><div ref={element} className="pl-inline-editor" contentEditable="plaintext-only" suppressContentEditableWarning
+  return <><div ref={element} className="pl-inline-editor" contentEditable="true" suppressContentEditableWarning
     role="textbox" aria-label="原位編輯文字" aria-multiline="true" spellCheck={false}
     onPointerDown={event => { event.stopPropagation(); resetVerticalCaret(event.currentTarget) }} onDoubleClick={event => event.stopPropagation()}
     onInput={event => { resetVerticalCaret(event.currentTarget); changed.current() }}
@@ -150,6 +332,9 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
         const map = readEditableText(node)
         savedSelection.current = [map.offsetAt(selection.anchorNode, selection.anchorOffset), map.offsetAt(selection.focusNode, selection.focusOffset)]
       }
+    }} onMouseDown={event => {
+      // WebKit can send mousedown without pointerdown after a drag.
+      event.preventDefault()
     }} onClick={event => { event.stopPropagation(); split.current() }}>分割</button>
   </>
 }

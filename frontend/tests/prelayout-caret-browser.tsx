@@ -1,12 +1,15 @@
 // Build this isolated browser regression page with esbuild; no project/API data.
 import { createRoot } from 'react-dom/client'
-import { useState } from 'react'
+import { flushSync } from 'react-dom'
+import { useState, useSyncExternalStore } from 'react'
 import { InlineTextEditor } from '../src/prelayout/InlineTextEditor'
+import { DisplayText } from '../src/prelayout/DisplayText'
 import { TextPage } from '../src/prelayout/TextPage'
 import { moveVerticalCaret, resetVerticalCaret } from '../src/prelayout/caret-navigation'
 import { readEditableText } from '../src/prelayout/editable-text'
-import type { EditorState } from '../src/prelayout/editor-state'
-import type { Item } from '../src/prelayout/types'
+import { EditorState } from '../src/prelayout/editor-state'
+import { textStyle } from '../src/prelayout/layout-review'
+import type { Item, PageData } from '../src/prelayout/types'
 import type { Selection } from '../src/prelayout/geometry'
 import '../src/prelayout/styles.css'
 
@@ -33,6 +36,10 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = () => {
       ['也有<span>幾位</span>選手\n剛好被下放二軍調整時\n曾和我交手過', sample],
       ['甲\n\n乙\n\n', '甲\n\n乙\n'],
       ['甲<div><br></div><div>乙</div><div><br></div>', '甲\n\n乙\n'],
+      ['<div><br></div><div><br></div>', '\n'],
+      ['<div><br></div><div><br></div><div><br></div>', '\n\n'],
+      ['<div>行尾</div><div><br></div><div><br></div>', '行尾\n\n'],
+      ['<div>甲</div><div><br></div><div>乙</div>', '甲\n\n乙'],
       ['甲\n<div><br></div><div><br></div>', '甲\n\n'],
       ['甲<br><br>乙<br><br>', '甲\n\n乙\n'],
       ['<br>', ''], ['\n\n', '\n'],
@@ -60,7 +67,7 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = () => {
         assert(readEditableText(probe).text === expected && probe.innerHTML === html, `navigation mutated DOM ${html}`); checks++
       }
     }
-    probe.textContent = sample; probe.style.transform = ''
+    probe.innerHTML = sample.split('\n').map(line => `<div>${line}</div>`).join(''); probe.style.transform = ''
     place(16)
     for (const [direction, expected] of [['ArrowLeft',24], ['ArrowRight',16], ['ArrowRight',6], ['ArrowLeft',16]] as const) {
       moveVerticalCaret(probe, key(direction, true)); assert(offset() === expected, `preferred row ${direction}`); checks++
@@ -68,48 +75,65 @@ document.querySelector<HTMLButtonElement>('#run')!.onclick = () => {
       assert(map.offsetAt(s.anchorNode!,s.anchorOffset) === 16, 'Shift anchor'); checks++
     }
     place(6); moveVerticalCaret(probe, key('ArrowDown'))
-    const s = selection(), range = document.createRange()
-    range.setStart(s.focusNode!, s.focusOffset); range.collapse(true)
-    const caret = range.getBoundingClientRect()
-    range.setStart(probe.firstChild!,7);range.setEnd(probe.firstChild!,8)
-    const glyph = range.getBoundingClientRect()
-    assert(Math.abs(caret.y - glyph.y) < 2 && Math.abs(caret.x - glyph.x) < 2, 'caret at next column head');checks++
+    const s = selection()
+    assert(s.focusNode === probe.children[1].firstChild && s.focusOffset === 0, 'caret at next column head');checks++
     result.textContent = `PASS ${checks} DOM/navigation checks; native editor below ready.`
   } catch (error) { result.textContent = `FAIL after ${checks}: ${error}` }
 }
 
 const item = { _id:'fixture', text:sample, x:.5, y:.5, 'font-size':36, rotation:0, orientation:'vertical', color:'#000', 'stroke-color':'#fff', 'stroke-weight':0 } satisfies Item
-let stored = sample
-let saves = 0, edits = 0
-const controller = {
-  beginTextDraft: () => ({ change() {}, end() {} }),
-  pages: new Map([['fixture',{data:{items:[item]}}]]),
-  edit: (_page: string, items: Item[]) => { stored = items[0].text; edits++ },
-  flush: async () => { document.querySelector('#saved')!.textContent = JSON.stringify({text:stored,saves:++saves,edits}) },
-} as unknown as EditorState
+const fixturePage: PageData = { id:'fixture', name:'inline-fixture.png', width:760, height:420, revision:0, sha256:'', clean:null, measure:[], items:[item] }
+let controller: EditorState
+let saves = 0
+let fixtureKey = 0
 const root = createRoot(document.querySelector('#mount')!)
-function mount() {
-  root.render(<InlineTextEditor item={{...item,text:stored}} page="fixture" controller={controller} point={{x:0,y:0}} pageWidth={800} scale={1}
-    onSplit={() => {}} onFinish={() => { root.render(null); document.querySelector('#saved')!.textContent = JSON.stringify(stored) }} />)
+// eslint-disable-next-line react-refresh/only-export-components
+function InlineFixture({ controller, scale, open }: { controller: EditorState; scale: number; open: boolean }) {
+  useSyncExternalStore(listener => controller.subscribe(fixturePage.id, listener), () => controller.tick(fixturePage.id))
+  const [point, setPoint] = useState<{ x: number; y: number } | null>(open ? { x: 0, y: 0 } : null)
+  const state = controller.pages.get(fixturePage.id)!
+  return <>
+    <div className="pl-viewport" tabIndex={0}><div style={{ position:'absolute', transform:`scale(${scale})`, transformOrigin:'0 0', width:'100%', height:'100%' }}>
+      {state.data.items.map((item, index) => <div key={item._id} data-fixture-item={index} className={point && index === 0 ? 'pl-text editing' : 'pl-text'} style={textStyle(item, fixturePage)}
+        onDoubleClick={event => setPoint({ x: event.clientX, y: event.clientY })}>
+        {point && index === 0 ? <InlineTextEditor item={item} page={fixturePage.id} controller={controller} point={point} pageWidth={fixturePage.width} scale={scale}
+          onSplit={() => {}} onFinish={() => setPoint(null)} /> : <DisplayText text={item.text} orientation={item.orientation} />}
+      </div>)}
+    </div></div>
+    <output id="saved">{JSON.stringify({ items:state.data.items.map(item => item.text), undo:state.undo.length, redo:state.redo.length, saves })}</output>
+  </>
 }
-document.querySelector<HTMLButtonElement>('#edit')!.onclick = mount
+function prepare(next: Partial<Item> & { scale?: number } = {}, open = false) {
+  const { scale = 1, ...changes } = next
+  controller = new EditorState('inline-fixture', [{ ...fixturePage, items:[{ ...item, ...changes }] }])
+  saves = 0
+  controller.localSave = async () => { saves++; return true }
+  flushSync(() => root.render(<InlineFixture key={++fixtureKey} controller={controller} scale={scale} open={open} />))
+}
+document.querySelector<HTMLButtonElement>('#edit')!.onclick = () => prepare({}, true)
+prepare()
 const status = document.querySelector('#status')!
-function inspect() {
-  const editor = document.querySelector<HTMLElement>('.pl-inline-editor'), s = selection()
-  if (!editor || !s.focusNode || !editor.contains(s.focusNode)) return
+const findEditor = () => document.querySelector<HTMLElement>('#mount .pl-inline-editor')
+function inspectEditor() {
+  const editor = findEditor(), s = selection()
+  if (!editor || !s.focusNode || !editor.contains(s.focusNode)) return null
   const map = readEditableText(editor), range = document.createRange()
   range.setStart(s.focusNode,s.focusOffset); range.collapse(true)
   const rect = range.getBoundingClientRect()
-  status.textContent = JSON.stringify({text:map.text,offset:map.offsetAt(s.focusNode,s.focusOffset),anchor:map.offsetAt(s.anchorNode!,s.anchorOffset),x:rect.x,y:rect.y,html:editor.innerHTML})
+  return {text:map.text,offset:map.offsetAt(s.focusNode,s.focusOffset),anchor:map.offsetAt(s.anchorNode!,s.anchorOffset),x:rect.x,y:rect.y,html:editor.innerHTML}
 }
+function inspect() { status.textContent = JSON.stringify(inspectEditor()) }
 document.addEventListener('selectionchange',inspect)
 document.addEventListener('input',inspect)
-document.querySelector<HTMLButtonElement>('#place')!.onmousedown = event => event.preventDefault()
-document.querySelector<HTMLButtonElement>('#place')!.onclick = () => {
-  const editor = document.querySelector<HTMLElement>('.pl-inline-editor')!
-  const p = readEditableText(editor).pointAt(16)
-  editor.focus();resetVerticalCaret(editor);selection().setPosition(p.node,p.offset);inspect()
+function placeEditor(start: number, end = start) {
+  const editor = findEditor()
+  if (!editor) return
+  const map = readEditableText(editor), a = map.pointAt(start), b = map.pointAt(end)
+  editor.focus(); resetVerticalCaret(editor); selection().setBaseAndExtent(a.node,a.offset,b.node,b.offset); inspect()
 }
+document.querySelector<HTMLButtonElement>('#place')!.onmousedown = event => event.preventDefault()
+document.querySelector<HTMLButtonElement>('#place')!.onclick = () => placeEditor(16)
+Object.assign(window, { inlineFixture: { prepare, place:placeEditor, inspect:inspectEditor, undo:(redo=false) => controller.undo(fixturePage.id,redo) } })
 
 const actionPage = { id: 'actions', name: 'quick-actions.png', width: 760, height: 430, revision: 0, sha256: '', clean: null }
 const actionItems: Item[] = [

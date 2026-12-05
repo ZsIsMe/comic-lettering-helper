@@ -54,14 +54,21 @@ const output = path.resolve(process.env.PRELAYOUT_TEST_OUTPUT || 'var-test/inlin
       const bounds = await node(index).boundingBox()
       await node(index).dblclick()
       await editor().waitFor()
-      assert.equal(await node(index).locator('.pl-current-font').innerText(), '48', 'Size label remains while typing')
+      assert.match(await node(index).locator('.pl-current-font').innerText(), /(?:^|，)48$/, 'Size label remains while typing')
       assert.equal(await editor().evaluate(el => getComputedStyle(el).writingMode), index ? 'vertical-rl' : 'horizontal-tb')
       const editingBounds = await node(index).boundingBox()
       for (const axis of ['x', 'y', 'width', 'height']) assert(Math.abs(bounds[axis] - editingBounds[axis]) < 1, `Entering edit shifted ${index} ${axis}`)
       assert.equal(await page.locator('.pl-text').count(), 3, 'Double click must not create a new item')
       if (index) {
-        await editor().evaluate(el => getSelection().setPosition(el.firstChild, 1))
-        const caret = () => editor().evaluate(() => ({ anchor: getSelection().anchorOffset, focus: getSelection().focusOffset }))
+        await editor().evaluate(el => getSelection().setPosition(el.firstChild.firstChild, 1))
+        const caret = () => editor().evaluate(el => {
+          const selection = getSelection()
+          const offset = (node, index) => {
+            const line = node.parentElement
+            return [...el.children].slice(0, [...el.children].indexOf(line)).reduce((sum, child) => sum + child.textContent.length + 1, index)
+          }
+          return { anchor: offset(selection.anchorNode, selection.anchorOffset), focus: offset(selection.focusNode, selection.focusOffset) }
+        })
         await editor().press('ArrowLeft'); assert.deepEqual(await caret(), { anchor: 5, focus: 5 })
         await editor().press('ArrowRight'); assert.deepEqual(await caret(), { anchor: 1, focus: 1 })
         await editor().press('ArrowDown'); assert.deepEqual(await caret(), { anchor: 2, focus: 2 })
@@ -120,7 +127,12 @@ const output = path.resolve(process.env.PRELAYOUT_TEST_OUTPUT || 'var-test/inlin
     assert.equal(await page.locator('.pl-text').count(), 3)
     await node(0).dblclick(); await editor().fill('空框仍可輸入'); await save()
     for (const text of ['行尾\n', '行尾\n\n', '\n', '\n\n', '甲\n\n乙']) {
-      await node(0).dblclick(); await editor().fill(text)
+      await node(0).dblclick(); await editor().press('ControlOrMeta+A')
+      await editor().evaluate((el, text) => {
+        const clipboardData = new DataTransfer()
+        clipboardData.setData('text/plain', text)
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+      }, text)
       const html = await editor().innerHTML()
       await save()
       assert.equal((await read()).items[0].text, text, `Pasted blank lines must be exact: ${html}`)
@@ -135,12 +147,13 @@ const output = path.resolve(process.env.PRELAYOUT_TEST_OUTPUT || 'var-test/inlin
     const source = page.locator('.pl-page[data-readonly="true"]')
     assert.equal(await source.locator('.pl-calculated-font').first().innerText(), '46.5')
     assert.equal(await source.locator('.pl-calculated-font').nth(1).innerText(), '—', 'Missing measurement must not invent a size')
+    await page.locator('.pl-page[data-readonly="false"]').first().click({ position: { x: 5, y: 5 } })
     await node(1).click()
     await page.getByLabel('字級', { exact: true }).fill('52')
     await page.getByLabel('字級', { exact: true }).press('Tab'); await save()
-    assert.equal(await node(1).locator('.pl-current-font').innerText(), '52')
+    assert.match(await node(1).locator('.pl-current-font').innerText(), /(?:^|，)52$/)
     await node(1).dblclick(); await editor().waitFor()
-    assert.equal(await node(1).locator('.pl-current-font').innerText(), '52')
+    assert.match(await node(1).locator('.pl-current-font').innerText(), /(?:^|，)52$/)
     assert.equal(await source.locator('.pl-calculated-font').first().innerText(), '46.5')
     await page.screenshot({ path: path.join(output, 'font-size-comparison.png') })
     await editor().press('Escape')
