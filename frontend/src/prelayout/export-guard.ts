@@ -1,5 +1,5 @@
-// All project downloads must observe the same synchronous save status, rather
-// than relying on a disabled button or a render's captured boolean values.
+// Editable project snapshots must observe the same synchronous save status,
+// rather than relying on a disabled button or a render's captured boolean values.
 export class ProjectExportGuard {
   private pending = new Set<string>()
   private revision = 0

@@ -25,7 +25,7 @@ import { loadLocalFont } from './local-fonts'
 import { getFontCatalogue, refreshFontCatalogue, subscribeFontCatalogue } from './font-catalogue'
 import { groupFontChanges } from './group-fonts'
 import { GroupImportModal } from './GroupImportModal'
-import { downloadDiscussion, downloadMeo as downloadMeoFile, downloadOfflineProject } from './download-discussion'
+import { downloadDiscussion, downloadMeo as downloadMeoFile, downloadOcr, downloadOfflineProject } from './download-discussion'
 import { ProjectExportGuard } from './export-guard'
 import type { GroupImportResult } from './group-import'
 import { AlignmentControls } from './AlignmentControls'
@@ -546,6 +546,11 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
     const download = { meo: downloadMeoFile, offline: downloadOfflineProject, discussion: downloadDiscussion }[format]
     void execute(() => download(project, () => controller.flush(), exportGuard))
   }
+  function exportOcr(format: 'lp' | 'meo') {
+    if (operationCount.current || busy || activeDetection(task)) return
+    setMoreToolsOpen(false)
+    void execute(() => downloadOcr(project, format))
+  }
   const onMeasure = useCallback((index: number, pageId: string) => {
     const state = controller.pages.get(pageId)
     const measure = state?.data.measure[index], box = measure?.xyxy_pixel
@@ -636,6 +641,8 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
           <Popover open={moreToolsOpen} onOpenChange={setMoreToolsOpen} trigger="click" placement="bottomRight" title="匯入與準備" content={<div className="pl-more-tools"><Space size={4} wrap>
               {(['bt', 'labelplus', 'clean'] as const).filter((kind): boolean => kind !== 'clean' || showCleanUpload).map(kind => <Button size="small" key={kind} disabled={busy} onClick={() => { importKind.current = kind; if (fileInput.current) { fileInput.current.accept = kind === 'bt' ? '.json' : kind === 'labelplus' ? '.txt' : '.png,.jpg,.jpeg'; fileInput.current.multiple = kind === 'clean'; fileInput.current.click() } }}>{kind === 'bt' ? '開啟 Meo.json' : kind === 'labelplus' ? '匯入LP.txt' : '上傳去字圖'}</Button>)}
               <Button size="small" disabled={busy || questionExportPending || inlineQuestionPending || activeDetection(task)} onClick={() => { setMoreToolsOpen(false); exportProject('meo') }}>匯出 Meo.json</Button>
+              <Button size="small" disabled={busy || activeDetection(task)} onClick={() => exportOcr('lp')}>匯出 OCR_LP.txt</Button>
+              <Button size="small" disabled={busy || activeDetection(task)} onClick={() => exportOcr('meo')}>匯出 OCR_Meo.json</Button>
               <Button size="small" disabled={busy || questionExportPending || inlineQuestionPending || activeDetection(task)} onClick={() => { setMoreToolsOpen(false); exportProject('offline') }}>匯出離線編輯包</Button>
               <Button size="small" onClick={() => { setMoreToolsOpen(false); setDetectionToolsOpen(true) }}>偵測與字級</Button>
               <Button size="small" href="/downloads/LabelPlus_Ps_Script_ZS-1.8.0.zip" download="LabelPlus_Ps_Script_ZS-1.8.0.zip">配套PS腳本</Button>

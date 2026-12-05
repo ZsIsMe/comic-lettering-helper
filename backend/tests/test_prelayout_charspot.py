@@ -100,3 +100,68 @@ def test_charspot_calibration_retains_geometry_and_distinct_provenance(monkeypat
     assert fit['suggested_font_size'] == 30
     assert fit['character_results'][0]['detection_score'] == .1
     assert 'ocr_probability' not in fit['character_results'][0]
+
+
+def polygon(x1, y1, x2, y2):
+    return [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]
+
+
+@pytest.mark.parametrize('orientation,lines,boxes', [
+    ('vertical', [polygon(60, 0, 80, 90), polygon(20, 0, 40, 90)],
+     [[62, 10, 78, 26], [62, 35, 78, 51], [22, 10, 38, 26], [22, 35, 38, 51]]),
+    ('horizontal', [polygon(0, 10, 90, 30), polygon(0, 60, 90, 80)],
+     [[10, 12, 26, 28], [35, 12, 51, 28], [10, 62, 26, 78], [35, 62, 51, 78]]),
+])
+def test_charspot_keeps_ctd_line_breaks_without_changing_calibration_records(
+        adapter, tmp_path, monkeypatch, orientation, lines, boxes):
+    images = tmp_path / 'images'
+    masks = images / 'ctd/progressing/mask'
+    masks.mkdir(parents=True)
+    Image.new('RGB', (100, 100), 'black').save(images / '1.png')
+    Image.new('L', (100, 100), 255).save(masks / '1.png')
+    (masks.parent / 'block_map.json').write_text(json.dumps({'blockMap': {'1.png': [
+        {'source_block_index': 3, 'xyxy_pixel': [0, 0, 100, 100], 'lines': lines},
+    ]}}))
+    calls = []
+
+    class Model:
+        def read(self, crop):
+            calls.append(crop.shape)
+            return {'text': '今日は雨', 'chars': [
+                {'char': char, 'box': box, 'score': .9} for char, box in zip('今日は雨', boxes)]}
+
+    monkeypatch.setattr(adapter, 'load_model', lambda *args: Model())
+    result = adapter.run_charspot(images, {'pages': {'1.png': [
+        {'source_block_index': 3, 'xyxy_pixel': [0, 0, 100, 100], 'orientation': orientation}]}},
+        tmp_path, 'cpu')['pages']['1.png'][0]
+    assert calls == [(100, 100, 3)]
+    assert result['ocr_text'] == '今日は雨'
+    assert result['ocr_line_method'] == 'ctd_character_boxes'
+    assert result['ocr_lines'] == [{'line_index': 0, 'ocr_text': '今日'}, {'line_index': 1, 'ocr_text': 'は雨'}]
+    assert all(character['line_index'] == 0 for character in result['ocr_characters'])
+    assert [character['character_index'] for character in result['ocr_characters']] == [0, 1, 2, 3]
+
+
+@pytest.mark.parametrize('lines,boxes', [
+    ([polygon(0, 0, 20, 40), polygon(5, 0, 25, 40)], [[10, 5, 15, 15], [10, 20, 15, 30]]),
+    ([polygon(0, 0, 20, 40)], [[1, 1, 10, 10], [50, 50, 60, 60]]),
+    ([polygon(0, 0, 20, 40), polygon(30, 0, 50, 40)],
+     [[1, 1, 10, 10], [31, 1, 40, 10], [1, 20, 10, 30]]),
+])
+def test_uncertain_or_interleaved_characters_do_not_invent_breaks(adapter, lines, boxes):
+    characters = [{'ocr_text': str(index), 'model_bbox': box} for index, box in enumerate(boxes)]
+    assert adapter._ocr_lines(''.join(character['ocr_text'] for character in characters), characters, lines) == []
+
+
+def test_line_assignment_uses_clear_intersection_and_keeps_combined_tokens(adapter):
+    lines = [polygon(7, 0, 15, 15), polygon(20, 0, 40, 40)]
+    characters = [{'ocr_text': '!?', 'model_bbox': [1, 1, 11, 11]},
+                  {'ocr_text': '雨', 'model_bbox': [22, 2, 35, 15]}]
+    assert adapter._ocr_lines('!?雨', characters, lines) == [
+        {'line_index': 0, 'ocr_text': '!?'}, {'line_index': 1, 'ocr_text': '雨'}]
+    # Two containing polygons can still have a clearly dominant intersection.
+    assert adapter._ocr_lines('雨', [{'ocr_text': '雨', 'model_bbox': [0, 0, 10, 10]}],
+                              [polygon(0, 0, 10, 10), polygon(4, 4, 7, 7)]) == [
+        {'line_index': 0, 'ocr_text': '雨'}]
+    assert adapter._ocr_lines('別の文字', characters, lines) == []
+    assert adapter._ocr_lines('!?雨', characters, None) == []

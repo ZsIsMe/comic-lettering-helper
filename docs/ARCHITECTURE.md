@@ -121,7 +121,9 @@ CTD 的 headless `inpainted` 輸出直接保存為 `<stem>.npz`，唯一陣列 `
 
 `/pages/<id>/layers/original` 原尺寸直接回傳原圖 bytes，`layers/overlay` 回傳記憶體編碼的透明 PNG；可選 edge／region 只產生各獨立層的記憶體縮圖或圖塊。前端共用有上限的 decoded-image cache，兩層同代 ready 才呈現，縮放／捲動不要求後端合成 JPEG；大圖仍採分級與可見圖塊。差異高亮在前端合成 source+overlay 後按實際像素變化計算。輔助 `/preview` 可記憶體合成供比較使用，所有圖片接口 `Cache-Control: no-store`，後端沒有磁碟預覽快取。
 
-worker 在輸出完整的正式 `measure.json`、逐頁量測、精簡單字框與 NPZ 並驗證後，才清除 `measure.debug.json`、`measure_ocr.json` 及 `progressing/`；正式 JSON 使用緊湊格式。頁面讀取不再從 raw OCR 回填單字框，封存校驗並保留精簡結果，不重建或覆寫成空資料。`need_neck=true` 及所有計算參數保持原樣，診斷 PNG／NPZ 輸出關閉。新建任務以 `cleanup_input_after_publish: true` 在結果存入項目、標記 completed 且程序退出後回收 input；失敗／取消保留，清理失敗不降級成功結果，啟動時可重試。舊頁面、撤銷紀錄及其他既有項目不在本輪回收範圍。
+worker 在輸出完整的正式 `measure.json`、逐頁量測、精簡單字框與 NPZ 並驗證後，才清除 `measure.debug.json` 及 `progressing/`。OCR 對齊任務保留 `measure_ocr.json` 供匯出讀取。正式 JSON 使用緊湊格式，頁面讀取沿用逐頁單字框。新建任務以 `cleanup_input_after_publish: true` 在結果存入項目、標記 completed 且程序退出後回收 input；失敗／取消保留，清理失敗不降級成功結果，啟動時可重試。
+
+OCR 匯出以項目目前已發布的偵測為來源，按頁名及 `source_block_index` 將 `measure_ocr.json` 的原文對上正式量測。新任務在清除 CTD 中間資料前，按原圖行框歸屬 CharSpot 逐字座標，沿識別順序重建框內換行，並保存可確認的行文。原始 `ocr_text` 留在偵測結果中供核對。CTD 判為一行且逐字座標與識別順序都清楚支持多行或多列時，匯出使用推導的換行和方向，直接復用已保存的逐字位置。`/export/ocr-lp` 以單一 OCR 群組、歸一化中心與逐框標籤輸出原文。`/export/ocr-meo` 產出相同框號，並附框、方向、字級及樣式。既有 Meo 匯出仍讀取已保存的編輯文字。
 
 
 對照模式順序為左側編輯圖、右側原圖與偵測框，兩側沿用各自的可見區座標與同一捲動／縮放。`characters.py` 從唯讀 `measure.debug.json`／`measure_ocr.json` 提取單字框；OCR 模式沿用來源的 accepted 字元及 accepted font-fit 條件，FS 優先估算值。worker 生成逐頁 `page-characters/`；舊任務首次讀取時一次建立全批精簡快取，後續僅讀本頁，封存匯入重建派生快取。原始 measure、偵測輸出、文字修訂不改寫。前端以一條 SVG path 畫每頁的單字框；rAF 合併 hover 命中測試，重疊時取最小框，只顯示一份 W／H／FS 提示。該層不接收指標事件，拖曳期間暫停 hover，保持文字編輯與區塊套用可用。

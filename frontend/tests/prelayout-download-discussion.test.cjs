@@ -53,6 +53,23 @@ test('Meo download uses a safe project name with a fallback', async () => {
   await api.downloadMeo({ id: 'p1', name: '' }, async () => true, new api.ProjectExportGuard())
   assert.deepEqual(api.downloads.map(item => item.name), ['選秀王_番外_1_Meo.json', '項目_Meo.json'])
 })
+test('OCR downloads use the detection export endpoints and preserve response bytes', async () => {
+  const cases = [
+    ['lp', 'text/plain; charset=utf-8', 'OCR_LP.txt', '今日\n'],
+    ['meo', 'application/json', 'OCR_Meo.json', '{"ocr_text":"今日"}'],
+  ]
+  for (const [format, contentType, suffix, text] of cases) {
+    const blob = new Blob([text])
+    const api = exporter(async (url, options) => {
+      assert.equal(url, `/api/prelayout/projects/p1/export/ocr-${format}`)
+      assert.equal(options.cache, 'no-store')
+      return { ok: true, headers: new Headers({ 'Content-Type': contentType }), blob: async () => blob }
+    })
+    await api.downloadOcr({ id: 'p1', name: '未满之春16' }, format)
+    assert.equal(api.downloads[0].name, `未满之春16_${suffix}`)
+    assert.equal(api.urls[0], blob)
+  }
+})
 
 const project = { id: 'p1', name: '選秀王' }
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }

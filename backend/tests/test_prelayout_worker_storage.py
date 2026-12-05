@@ -129,11 +129,15 @@ def test_headless_storage_keeps_measurements_and_rgba_without_diagnostics(tmp_pa
     for page, page_id in zip(record['pages'], ['page-1', 'page-2']):
         page['id'] = page_id
     if method == 'ocr_aligned':
-        (output / 'measure_ocr.json').write_text(json.dumps({'pages': {name: [] for name in names}}))
+        ocr = {'pages': {name: [{**item, 'ocr_text': '原文', 'ocr_characters': []}
+                                 for item in expected['pages'][name]] for name in names}}
+        (output / 'measure_ocr.json').write_text(json.dumps(ocr))
     finalize_output(output, record)
     assert not (output / 'progressing').exists()
     assert not (output / 'measure.debug.json').exists()
-    assert not (output / 'measure_ocr.json').exists()
+    assert (output / 'measure_ocr.json').exists() is (method == 'ocr_aligned')
+    if method == 'ocr_aligned':
+        assert load(output / 'measure_ocr.json') == ocr
     assert load(output / 'measure.json') == expected
     assert load(output / 'page-measures' / 'page-1.json') == expected['pages']['001.png']
     assert set(p.name for p in (output / 'page-characters').glob('*.json')) == {'page-1.json', 'page-2.json'}
@@ -164,6 +168,8 @@ def test_source_line_counts_follow_detector_blocks_before_line_shrinking(tmp_pat
     paths = core._ensure_dirs(str(images / 'ctd'))
     block_map, line_map = core._detect_pages(str(images), 'unused-model', 'cpu', paths)
     assert [item['source_line_count'] for item in block_map['blockMap']['page.png']] == [2, 1, 0]
+    assert [item['lines'] for item in block_map['blockMap']['page.png']] == [
+        [line.tolist(), line.tolist()], [line.tolist()], []]
     assert line_map['transMap']['page.png'] == []
     # Alignment may reorder blocks. Missing legacy counts remain unknown.
     block_map['blockMap']['page.png'].append(core._block_item_from_xyxy([0, 0, 10, 10], 100, 100, 3))

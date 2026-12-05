@@ -19,6 +19,7 @@ from .data import read_json, validate_measure
 from .characters import character_pages, validate_character_boxes
 from .preview import load_overlay
 from .ocr_engine import task_engine
+from .ocr_export import validate_ocr_output
 
 
 def load(path):
@@ -146,7 +147,7 @@ def compact_json(path, value):
 
 
 def finalize_output(output, record):
-    """Publish complete compact data before discarding this task's raw analysis."""
+    """Publish complete page data and retain OCR source text before cleanup."""
     output = Path(output)
     measure = validate_measure(load(output / 'measure.json'), record['pages'])
     expected_names = {page['name'] for page in record['pages']}
@@ -154,8 +155,7 @@ def finalize_output(output, record):
     if set(debug.get('font_size', {})) != expected_names:
         raise ValueError('逐字分析輸出頁面不完整')
     if record['options']['method'] == 'ocr_aligned':
-        if set(load(output / 'measure_ocr.json').get('pages', {})) != expected_names:
-            raise ValueError('OCR 輸出頁面不完整')
+        validate_ocr_output(load(output / 'measure_ocr.json'), measure, record['pages'])
     characters = character_pages(output, record['pages'], record['options']['method'])
     if set(characters) != {page['id'] for page in record['pages']}:
         raise ValueError('逐字框輸出頁面不完整')
@@ -172,8 +172,9 @@ def finalize_output(output, record):
             raise ValueError('逐字框寫入不完整')
         with load_overlay(output / 'inpainted' / f'{Path(page["name"]).stem}.npz', (page['width'], page['height'])):
             pass
-    for name in ('measure.debug.json', 'measure_ocr.json'):
-        (output / name).unlink(missing_ok=True)
+    (output / 'measure.debug.json').unlink(missing_ok=True)
+    if record['options']['method'] != 'ocr_aligned':
+        (output / 'measure_ocr.json').unlink(missing_ok=True)
     progressing = output / 'progressing'
     if progressing.is_symlink():
         raise ValueError('分析暫存不可為符號連結')

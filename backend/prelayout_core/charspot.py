@@ -61,6 +61,65 @@ def _character_sample(character, mask, origin, index, orientation):
     return result
 
 
+def _character_line(box, polygons):
+    """Accept a unique containing line or a clearly dominant box intersection."""
+    if (not isinstance(box, list) or len(box) != 4
+            or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                   or not math.isfinite(value) for value in box)):
+        return None
+    x1, y1, x2, y2 = box
+    if x2 <= x1 or y2 <= y1:
+        return None
+    center = ((x1 + x2) / 2, (y1 + y2) / 2)
+    containing = [index for index, polygon in enumerate(polygons)
+                  if cv2.pointPolygonTest(polygon, center, False) >= 0]
+    if len(containing) == 1:
+        return containing[0]
+    rectangle = np.array([[x1, y1], [x2, y1], [x2, y2], [x1, y2]], dtype=np.float32)
+    area = (x2 - x1) * (y2 - y1)
+    overlaps = sorted(((cv2.intersectConvexConvex(rectangle, polygon)[0] / area, index)
+                       for index, polygon in enumerate(polygons)), reverse=True)
+    best, line_index = overlaps[0]
+    runner_up = overlaps[1][0] if len(overlaps) > 1 else 0
+    if best >= .35 and best - runner_up >= .25:
+        return line_index
+    return None
+
+
+def _ocr_lines(text, characters, lines):
+    """Group the existing reading sequence without altering calibration samples."""
+    if (not text or '\n' in text or '\r' in text or not characters
+            or not isinstance(lines, list) or not lines
+            or any(not character.get('ocr_text') for character in characters)):
+        return []
+    if ''.join(character.get('ocr_text', '') for character in characters) != text:
+        return []
+    polygons = []
+    for line in lines:
+        try:
+            polygon = np.asarray(line, dtype=np.float32)
+        except (TypeError, ValueError, OverflowError):
+            return []
+        if (polygon.ndim != 2 or polygon.shape[1] != 2 or len(polygon) < 3
+                or not np.isfinite(polygon).all() or not cv2.isContourConvex(polygon)
+                or cv2.contourArea(polygon) <= 0):
+            return []
+        polygons.append(polygon)
+    groups = []
+    seen = set()
+    for character in characters:
+        line_index = _character_line(character.get('model_bbox'), polygons)
+        if line_index is None:
+            return []
+        if not groups or groups[-1]['line_index'] != line_index:
+            if line_index in seen:
+                return []
+            seen.add(line_index)
+            groups.append({'line_index': line_index, 'ocr_text': ''})
+        groups[-1]['ocr_text'] += character['ocr_text']
+    return groups
+
+
 def run_charspot(images, measure, models, device, on_page=None):
     """Return OCR samples for calibrate_ocr_output and apply_calibrated_font_sizes.
 
@@ -81,21 +140,24 @@ def run_charspot(images, measure, models, device, on_page=None):
         if image is None or mask is None or image.shape[:2] != mask.shape:
             raise ValueError(f'CharSpot 原圖或文字遮罩不完整：{name}')
         rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-        original_boxes = {int(block.get('source_block_index', index)): block['xyxy_pixel']
-                          for index, block in enumerate(blocks[name])}
+        original_blocks = {int(block.get('source_block_index', index)): block
+                           for index, block in enumerate(blocks[name])}
         output_items = []
         for item_index, item in enumerate(items):
             source_index = int(item.get('source_block_index', item_index))
             # Measurement xyxy may already cover the whole bubble. OCR must
             # still use the detected source text block, including its padding.
-            x1, y1, x2, y2 = _crop_box(original_boxes[source_index], image.shape[1], image.shape[0], pad=8)
+            original = original_blocks[source_index]
+            x1, y1, x2, y2 = _crop_box(original['xyxy_pixel'], image.shape[1], image.shape[0], pad=8)
             result = model.read(rgb[y1:y2, x1:x2])
             orientation = item.get('orientation') or 'vertical'
             characters = [_character_sample(character, mask[y1:y2, x1:x2], (x1, y1), index, orientation)
                           for index, character in enumerate(result.get('chars') or [])]
+            text = str(result.get('text') or '')
+            lines = _ocr_lines(text, characters, original.get('lines'))
             output_items.append({**item, 'measure_item_index': item_index,
-                                 'ocr_text': str(result.get('text') or ''),
-                                 'ocr_characters': characters})
+                                 'ocr_text': text, 'ocr_characters': characters,
+                                 **({'ocr_lines': lines, 'ocr_line_method': 'ctd_character_boxes'} if lines else {})})
         output['pages'][name] = output_items
         if on_page is not None:
             on_page(page_index, len(pages))

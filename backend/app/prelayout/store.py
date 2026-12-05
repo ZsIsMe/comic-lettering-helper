@@ -21,6 +21,7 @@ from PIL import Image
 from prelayout_core.data import identifier, read_json, validate_items, validate_measure, parse_translation, export_item, match_translation
 from prelayout_core.characters import validate_character_boxes
 from prelayout_core.preview import compose_inpainted, load_overlay
+from prelayout_core.ocr_export import ocr_translation, validate_ocr_output
 from .text_replacements import replacement, validate_request
 from .question_records import chronological_records, rebind_imported_records, validate_question_records, validate_records
 from .import_metadata import labelplus_indices, merge_template, preserve_item_information
@@ -590,6 +591,36 @@ class PrelayoutStore:
             page['name']: [export_item(item) for item in read_json((self.directory(pid) / page['state']).read_bytes())['items']]
             for page in project['pages']}}
 
+    def ocr_translation(self, pid):
+        with self.lock(pid):
+            project = self.read(pid)
+            did = project.get('detection_id')
+            if not did:
+                raise ValueError('尚無已完成的 OCR，請執行「OCR 對齊逐字計算」')
+            if not isinstance(did, str) or not re.fullmatch(r'd_[a-f0-9]{32}', did):
+                raise ValueError('已發布的 OCR 任務編號無效')
+            folder = self.directory(pid) / 'detections' / did
+            task = read_json((folder / 'task.json').read_bytes())
+            if (not isinstance(task, dict) or task.get('id') != did
+                    or task.get('project_id') != pid or task.get('state') != 'completed'):
+                raise ValueError('OCR 任務與已發布結果不一致')
+            options = task.get('options')
+            if not isinstance(options, dict) or options.get('method') != 'ocr_aligned':
+                raise ValueError('此偵測未執行 OCR，請執行「OCR 對齊逐字計算」後匯出')
+            source_pages = [{key: page[key] for key in ('id', 'name', 'width', 'height', 'sha256')}
+                            for page in project['pages']]
+            if task.get('pages') != source_pages:
+                raise ValueError('OCR 任務原圖與目前項目不一致')
+            output = folder / 'output'
+            complete = read_json((output / 'complete.json').read_bytes())
+            if not isinstance(complete, dict) or complete.get('pages') != [page['name'] for page in project['pages']]:
+                raise ValueError('OCR 已發布結果頁面不完整')
+            raw = output / 'measure_ocr.json'
+            if not raw.is_file():
+                raise ValueError('此偵測未保留 OCR 原文，請重新執行「OCR 對齊逐字計算」後匯出')
+            measure = read_json((output / 'measure.json').read_bytes())
+            return ocr_translation(read_json(raw.read_bytes()), measure, project['pages'])
+
     def discussion(self, pid):
         # Read the title, current question records and every page as one snapshot.
         with self.lock(pid):
@@ -998,6 +1029,9 @@ class PrelayoutStore:
                 if completed.get('pages') != [p['name'] for p in project['pages']]:
                     raise ValueError('封存偵測結果頁面不完整')
                 output = content / f'detections/{did}/output'
+                ocr_path = output / 'measure_ocr.json'
+                if ocr_path.is_file():
+                    validate_ocr_output(read_json(ocr_path.read_bytes()), measure, project['pages'])
                 for page in project['pages']:
                     page_measure = read_json(asset(f'detections/{did}/output/page-measures/{page["id"]}.json', 'detections').read_bytes())
                     if page_measure != measure['pages'][page['name']]:

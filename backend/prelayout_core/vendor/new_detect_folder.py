@@ -1787,6 +1787,7 @@ def _detect_pages(
                 **_block_item_from_xyxy(blk.xyxy, im_w, im_h, index),
                 # Keep the detector's ownership before shrinking/reassigning lines.
                 'source_line_count': len(blk.lines),
+                'lines': np.asarray(blk.lines).tolist(),
             })
 
         block_map[page_key] = block_items

@@ -10,6 +10,10 @@ PYTHONPATH=backend /path/to/inference/python -m prelayout_core.check --model-roo
 
 CUDA 環境以 `--device cuda --ocr-device cuda --require-cuda` 驗證，並執行真實推理驗收。更新服務前依既有規則確認無活動任務，再重啟 6008 讀入引擎設定。mit48 推理入口已停用，設為該引擎或執行舊 mit48 任務時會明確回報。已完成的舊量測繼續可讀，已有項目需重新建立 CharSpot 偵測及明確套用才能取得新字級。
 
+## OCR 原文匯出
+
+同步更新預排版 worker、6008 後端和正式前端資產。服務空閒時重啟 6008，再完成一輪「OCR 對齊逐字計算」。核對偵測輸出保留 `measure_ocr.json`，並從「匯入與準備」下載 `OCR_LP.txt` 和 `OCR_Meo.json`。兩份文件須保留同一批頁面、框號、識別原文及可確認的框內換行。驗收也涵蓋 CTD 判為單行、但逐字座標呈現多行列的舊偵測結果。缺少原文檔時下載會提示重跑。
+
 ## 單框斷句功能的部署
 
 WebMCP 斷句候選的讀取工具隨前端建置發布。已具備單框斷句功能的服務只需替換建置後的前端資產並重新載入工作台。

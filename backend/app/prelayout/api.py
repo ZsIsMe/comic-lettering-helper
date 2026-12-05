@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from .store import Conflict
 from .local_fonts import local_fonts
 from .offline_export import OfflineAssetsUnavailable
+from prelayout_core.ocr_export import ocr_labelplus
 
 
 class ReplacementPreview(BaseModel):
@@ -239,6 +240,20 @@ def router(store, detector, max_bytes):
         return Response(content, media_type='text/markdown; charset=utf-8',
                         headers={'Content-Disposition': 'attachment; filename="discussion.md"; '
                                  f"filename*=UTF-8''{quote(filename, safe='')}",
+                                 'Cache-Control': 'no-store'})
+
+    @api.get('/projects/{pid}/export/ocr-meo')
+    def export_ocr_meo(pid: str):
+        data = call(store.ocr_translation, pid)
+        return Response(json.dumps(data, ensure_ascii=False, indent=2), media_type='application/json',
+                        headers={'Content-Disposition': 'attachment; filename="OCR_Meo.json"',
+                                 'Cache-Control': 'no-store'})
+
+    @api.get('/projects/{pid}/export/ocr-lp')
+    def export_ocr_lp(pid: str):
+        data = call(store.ocr_translation, pid)
+        return Response(call(ocr_labelplus, data), media_type='text/plain; charset=utf-8',
+                        headers={'Content-Disposition': 'attachment; filename="OCR_LP.txt"',
                                  'Cache-Control': 'no-store'})
 
     @api.get('/projects/{pid}/export/offline')

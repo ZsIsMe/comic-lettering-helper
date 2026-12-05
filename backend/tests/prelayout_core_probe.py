@@ -94,7 +94,7 @@ def main():
             finalize_output(images / 'ctd', record)
             assert not (images / 'ctd' / 'progressing').exists()
             assert not (images / 'ctd' / 'measure.debug.json').exists()
-            assert not (images / 'ctd' / 'measure_ocr.json').exists()
+            assert (images / 'ctd' / 'measure_ocr.json').exists() is (method == 'ocr_aligned')
             print(f'{method}: alignment, measurement and source styling contracts passed', flush=True)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps({'passed': True, 'synthetic_detector': True, 'gpu_verified': False, 'methods': ['single_char', 'ocr_aligned', 'fixed']}))
