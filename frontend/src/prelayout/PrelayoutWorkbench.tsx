@@ -556,6 +556,7 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
   }, [controller, first, patch, selection, notices])
   const agent = usePrelayoutAgent({ controller, project, current, busy, fontReady, interacting, range, compare, difference, showText, differenceColor, differenceOpacity, zoom, focus, clean,
     go, setCompare, setClean, setDifference, setShowText, setDifferenceColor, setDifferenceOpacity, setZoom, setFocus, refreshProject: async () => setProject(await request<Project>(projectPath(project.id))) })
+  const selectionPageLabel = `第 ${Math.max(1, project.pages.findIndex(page => page.id === selection.page) + 1)} 頁`
   return <main className={`pl-shell pl-workspace pl-compact-workspace ${showService ? 'pl-show-service' : ''} ${focus ? 'pl-focus-mode' : ''} ${showTopControls ? '' : 'pl-top-controls-hidden'}`}>{modalContext}{noticesContext}{agent.review}
     <TextReplacementModal open={replacementOpen} project={project} controller={controller} onClose={() => setReplacementOpen(false)}
       onBusyChange={setBusy} onProject={setProject} onReviewPage={go} />
@@ -650,13 +651,21 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
         <input hidden ref={fileInput} type="file" onChange={e => { const list = files(e.target.files); e.target.value = ''; void execute(() => importFile(list)) }} />
         <Button size="small" disabled={!showText} onClick={() => add()}>新增文字</Button>
         <Button size="small" onClick={() => controller.undo(selection.page)}>撤銷</Button><Button size="small" onClick={() => controller.undo(selection.page, true)}>重做</Button>
-              <Button size="small" onClick={() => void execute(openGroupOrganizer)}>整理分組</Button>
-              <Button size="small" disabled={busy || saving || activeDetection(task)} onClick={() => void execute(async () => {
-                if (!await controller.flush()) throw new Error('文字尚未保存，請先處理保存錯誤或版本衝突。')
-                setReplacementOpen(true)
-              })}>批量替換</Button>
+        <Button size="small" disabled={busy || saving || activeDetection(task)} onClick={() => void execute(async () => {
+          if (!await controller.flush()) throw new Error('文字尚未保存，請先處理保存錯誤或版本衝突。')
+          setReplacementOpen(true)
+        })}>批量替換</Button>
         <Button size="small" disabled={busy || activeDetection(task)} title="查看、新增與修改疑問記錄" onClick={() => { setQuestionsPage(current); setQuestionsOpen(true) }}>疑問記錄</Button>
         <Button size="small" disabled={busy || questionExportPending || inlineQuestionPending || activeDetection(task)} title={inlineQuestionPending ? '疑問保存結果尚未確認，請先在右側重試保存' : questionExportPending ? '疑問保存結果尚未確認，請先在疑問記錄中重試保存' : '下載 Markdown：疑問置前，附逐頁全文、原文、註解與概括'} onClick={() => exportProject('discussion')}>導出疑問記錄</Button>
+        <span className="pl-tool-divider" aria-hidden="true" />
+        <AlignmentControls controller={controller} selection={selection} pageLabel={selectionPageLabel} disabled={busy || !showText} onApplied={() => exportGuard.invalidate()} />
+      </Space></div>
+      <div className="pl-tool-row pl-group-tools"><span className="pl-tool-label">分組</span><Space size={[4, 4]} wrap className="pl-group-bar">
+        {groupNames.map((name, index) => <Tooltip key={`${index}-${name}`} title={allSelected.length ? `切換選取文字至「${name}」` : '請先選取文字'}>
+          <Button size="small" type={selectedGroupIds.size === 1 && selectedGroupId === index ? 'primary' : 'default'} disabled={!allSelected.length || !showText} onMouseDown={event => event.preventDefault()} onClick={() => patch({ groupId: index })}><GroupName name={name} index={index} /></Button>
+        </Tooltip>)}
+        {!groupNames.length && <span className="pl-muted">尚無分組</span>}
+        <Button size="small" onClick={() => void execute(openGroupOrganizer)}>整理分組</Button>
       </Space></div>
       <div className="pl-tool-row pl-display-tools"><span className="pl-tool-label">顯示</span><Space size={[8, 4]} wrap>
         {themeToggle}
@@ -680,13 +689,9 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
       <ContinuousPages project={project} controller={controller} selection={selection} textPreview={activeLineBreakPreview} onSelect={select} onAdjust={adjust} zoom={zoom} onZoom={setZoom} compare={compare} clean={clean} difference={difference} differenceColor={differenceColor} differenceOpacity={differenceOpacity} showText={showText} showMeasure={showMeasure} jump={jump} onCurrent={currentPage} onMeasure={onMeasure} onPointer={pointerChanged} onFontWheel={fontWheel} onInteractionChange={interactionChanged} />
       <aside className="pl-inspector" aria-label="文字編輯">
         <div className="pl-inspector-title"><h2>文字編輯</h2><Tooltip title="雙擊頁面文字可原位編輯；Mac 也可用 ⌘＋單擊，並支援直排。Enter 換行；⌘／Ctrl＋Enter 完成；Esc 保存並結束編輯。"><button type="button" className="pl-help" aria-label="文字編輯說明">?</button></Tooltip></div>{state?.conflict && <Space wrap><Button onClick={() => void execute(() => controller.resolve(selection.page, true))}>保留我的草稿</Button><Button onClick={() => void execute(() => controller.resolve(selection.page, false))}>載入伺服器版</Button></Space>}
-        <LineBreakControls key={lineBreakSelectionKey} controller={controller} selection={selection} preview={activeLineBreakPreview} onPreview={setLineBreakPreview} disabled={lineBreakLocked}
-          disabledReason={busy ? '正在執行其他操作，暫停候選預覽與採用。' : !showText ? '請先開啟「顯示譯文」，再預覽或採用版本。' : activeDetection(task) ? '偵測或量測正在進行，完成後再查看候選。' : undefined} onApplied={() => exportGuard.invalidate()} />
-        {allSelected.length > 0 && <div className="pl-selection-summary"><span>已選 {selectedPageCount} 頁 · {allSelected.length} 框</span><Button size="small" onClick={() => setSelection({ page: current, ids: [] })}>清除</Button>{crossPage && <small>樣式與分組套用全部；文字、位置、拖曳、複製及刪除僅作用於第 {project.pages.findIndex(page => page.id === selection.page) + 1} 頁所選框。</small>}</div>}
-        <details open className="pl-groups-top"><summary>分組</summary><Space wrap>{groupNames.map((name, index) => <Tooltip key={`${index}-${name}`} title={selected.length ? `切換選取文字至「${name}」` : '請先選取文字'}><Button size="small" type={selectedGroupIds.size === 1 && selectedGroupId === index ? 'primary' : 'default'} disabled={!selected.length} onClick={() => patch({ groupId: index })}><GroupName name={name} index={index} /></Button></Tooltip>)}{!groupNames.length && <span className="pl-muted">尚無分組</span>}<Button size="small" onClick={() => void execute(openGroupOrganizer)}>整理分組</Button></Space></details>
+        {allSelected.length > 0 && <div className="pl-selection-summary"><span>已選 {selectedPageCount} 頁 · {allSelected.length} 框</span><Button size="small" onClick={() => setSelection({ page: current, ids: [] })}>清除</Button>{crossPage && <small>樣式與分組套用全部；文字、位置、拖曳、複製及刪除僅作用於{selectionPageLabel}所選框。</small>}</div>}
         {first ? <><label>文字 {selected.length > 1 && `· 本頁已選 ${selected.length} 條`}<Input.TextArea autoSize={{ minRows: 3, maxRows: 7 }} value={first.text} onChange={e => patch({ text: e.target.value })} /></label>
           <div className="pl-two-fields"><label>X 位置（像素）<InputNumber aria-label="X 位置（像素）" min={0} max={state?.data.width} step={1} precision={1} value={state ? Math.round(first.x * state.data.width * 10) / 10 : 0} onChange={value => moveSelected('x', value)} /></label><label>Y 位置（像素）<InputNumber aria-label="Y 位置（像素）" min={0} max={state?.data.height} step={1} precision={1} value={state ? Math.round(first.y * state.data.height * 10) / 10 : 0} onChange={value => moveSelected('y', value)} /></label></div>
-          <AlignmentControls controller={controller} selection={selection} pageLabel={`第 ${project.pages.findIndex(page => page.id === selection.page) + 1} 頁`} disabled={busy || !showText} onApplied={() => exportGuard.invalidate()} />
           <div className="pl-two-fields"><label>角度<InputNumber aria-label="角度" value={mixed('rotation') ? null : first.rotation} placeholder="混合" min={-180} max={180} step={1} onChange={v => v !== null && patch({ rotation: v })} /></label><label>方向<Select value={mixed('orientation') ? undefined : first.orientation} placeholder="混合" onChange={v => patch({ orientation: v })} options={[{ value: 'vertical', label: '直排' }, { value: 'horizontal', label: '橫排' }]} /></label></div>
           <LocalFontPicker value={first.font} values={allSelected.map(item => item.font)} mixed={mixed('font')} selectionKey={allSelected.map(item => item._id).join(',')} onChange={font => patch({ font })} />
           <div className="pl-four-fields"><label>字級<InputNumber aria-label="字級" value={mixed('font-size') ? null : first['font-size']} placeholder="混合" min={1} max={999} onChange={v => v !== null && patch({ 'font-size': v })} /></label><label>文字色{mixed('color') && '（混合）'}<input aria-label="文字色" type="color" value={color(first.color)} onChange={e => patch({ color: e.target.value })} /></label><label>描邊粗細<InputNumber aria-label="描邊粗細" min={0} max={99} value={mixed('stroke-weight') ? null : first['stroke-weight']} placeholder="混合" onChange={v => v !== null && patch({ 'stroke-weight': v })} /></label><label>描邊色{mixed('stroke-color') && '（混合）'}<input aria-label="描邊色" type="color" value={color(first['stroke-color'])} onChange={e => patch({ 'stroke-color': e.target.value })} /></label></div>
@@ -694,7 +699,8 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
         </> : <p className="pl-muted">雙擊文字可原位編輯（橫排／直排）；Mac 也可用 ⌘＋單擊。雙擊底圖新增文字；Shift 點選可跨頁多選，再點一次取消該框。</p>}
         <details open><summary>本頁文字</summary><Space wrap><Checkbox checked={pendingOnly} onChange={e => setPendingOnly(e.target.checked)}>只看待處理</Checkbox><Button size="small" onClick={() => void execute(nextPending)}>下一個待處理</Button></Space><div className="pl-items-list">{state?.data.items.filter(item => !pendingOnly || ['unmatched', 'duplicate'].includes(item.match_status || '')).map((item, index) => <button key={item._id} className={selection.ids.includes(item._id) ? 'active' : ''} onClick={event => { setSelection(value => selectTextItem(value, state.data.id, item._id, event.shiftKey)); setJump({ id: state.data.id, y: item.y, version: Date.now() }) }}><span>{index + 1}. {item.text || '空文字'}</span><small>{typeof item.groupId === 'number' && groupNames[item.groupId] ? <GroupName name={groupNames[item.groupId]} index={item.groupId} /> : typeof item.groupId === 'number' ? `未知分組 ${item.groupId + 1}` : '未分組'} · {({ auto: '自動', manual: '手動', duplicate: '待確認', unmatched: '未匹配' } as Record<string, string>)[item.match_status || ''] || '—'}</small></button>)}</div></details>
         <details><summary>常用文字框</summary>{clipboard.map(item => <div className="pl-clipboard" key={item._id}><button title="暫存此框，再用 F2 貼到指標位置" onClick={() => { setMemory(structuredClone(item)); notices.info('已暫存，將指標移到頁面後按 F2 貼上') }}>{item.text || '空文字'}</button><Button size="small" onClick={() => void execute(async () => { const next = clipboard.filter(i => i._id !== item._id); await request(`${base}/preferences`, body(next, 'PUT')); setClipboard(next) })}>移除</Button></div>)}</details>
-
+        <LineBreakControls key={lineBreakSelectionKey} controller={controller} selection={selection} preview={activeLineBreakPreview} onPreview={setLineBreakPreview} disabled={lineBreakLocked}
+          disabledReason={busy ? '正在執行其他操作，暫停候選預覽與採用。' : !showText ? '請先開啟「顯示譯文」，再預覽或採用版本。' : activeDetection(task) ? '偵測或量測正在進行，完成後再查看候選。' : undefined} onApplied={() => exportGuard.invalidate()} />
         {!fontReady && <p className="pl-muted">預覽字型尚未載入，目前暫用系統字型。</p>}
       </aside>
       <aside className="pl-inspector pl-question-inspector" aria-label="疑問記錄">

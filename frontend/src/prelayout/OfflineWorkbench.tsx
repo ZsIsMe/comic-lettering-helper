@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
-import { Alert, Button, Checkbox, ConfigProvider, Input, InputNumber, Modal, Select, Space, Tag, theme as antdTheme } from 'antd'
+import { Alert, Button, Checkbox, ConfigProvider, Input, InputNumber, Modal, Select, Space, Tag, Tooltip, theme as antdTheme } from 'antd'
 import { EditorState } from './editor-state'
 import { loadOfflineProject, type OfflineProject } from './offline-data'
 import { ContinuousPages } from './ContinuousPages'
@@ -159,6 +159,8 @@ function OfflineEditor({ session, fileHandle, setFileHandle, onDirty, busy, erro
   const state = controller.pages.get(selection.page), selected = state?.data.items.filter(item => selection.ids.includes(item._id)) || [], first = selected[0]
   const allSelected = Object.entries(selectionPages(selection)).flatMap(([id, ids]) => controller.pages.get(id)?.data.items.filter(item => ids.includes(item._id)) || [])
   const groups = (Array.isArray(session.meo.groupList) ? session.meo.groupList : []) as Group[]
+  const selectedGroupIds = new Set(allSelected.map(item => typeof item.groupId === 'number' ? item.groupId : -1))
+  const selectedGroupId = selectedGroupIds.size === 1 ? [...selectedGroupIds][0] : undefined
   const itemFontNames = JSON.stringify([...new Set([...controller.pages.values()].flatMap(page => page.data.items.map(item => item.font).filter(Boolean)))])
   useEffect(() => {
     for (const name of JSON.parse(itemFontNames) as string[]) void loadLocalFont(name).catch(() => {})
@@ -292,12 +294,26 @@ function OfflineEditor({ session, fileHandle, setFileHandle, onDirty, busy, erro
   }
   const hasClean = session.pages.some(page => page.clean)
   const hasMeasurements = session.pages.some(page => page.measure.length || page.character_boxes?.length)
+  const selectionPageLabel = `第 ${Math.max(1, session.pages.findIndex(page => page.id === selection.page) + 1)} 頁`
   return <div className={`pl-workspace pl-compact-workspace pl-offline-workspace ${view.focus ? 'pl-focus-mode' : ''} ${!view.showTopControls ? 'pl-top-controls-hidden' : ''}`}>
     <div id="pl-offline-top-controls" className="pl-top-controls" hidden={!view.showTopControls}>
       <header className="pl-toolbar"><div className="pl-title"><Button size="small" disabled={busy || saving} onClick={onOpen}>開啟資料夾</Button><strong title={project.name}>{project.name}</strong><Tag>離線</Tag><Tag color={dirty ? 'orange' : 'green'}>{saving ? '保存中' : dirty ? '尚未保存' : '已保存'}</Tag></div><Space size={4} wrap>
         <Button size="small" disabled={busy || saving} onClick={onReopen}>開啟 Meo.json</Button><Button size="small" type="primary" loading={saving} disabled={busy} onClick={() => void save()}>保存 Meo.json</Button><Button size="small" disabled={busy || saving} onClick={() => void save(true)}>另存新檔</Button><Button size="small" onClick={() => setHelpOpen(true)}>快捷鍵</Button>
       </Space></header>
-      <div className="pl-tool-row"><span className="pl-tool-label">編輯</span><Space size={[6, 4]} wrap><Button size="small" disabled={!view.showText} onClick={add}>新增文字</Button><Button size="small" onClick={() => controller.undo(selection.page)}>撤銷</Button><Button size="small" onClick={() => controller.undo(selection.page, true)}>重做</Button><span className="pl-muted" role="status">{notice}</span></Space></div>
+      <div className="pl-tool-row pl-edit-tools"><span className="pl-tool-label">編輯</span><Space size={[6, 4]} wrap>
+        <Button size="small" disabled={!view.showText} onClick={add}>新增文字</Button>
+        <Button size="small" onClick={() => controller.undo(selection.page)}>撤銷</Button>
+        <Button size="small" onClick={() => controller.undo(selection.page, true)}>重做</Button>
+        <span className="pl-tool-divider" aria-hidden="true" />
+        <AlignmentControls controller={controller} selection={selection} pageLabel={selectionPageLabel} disabled={!view.showText || busy || saving} />
+        {notice && <span className="pl-muted" role="status">{notice}</span>}
+      </Space></div>
+      <div className="pl-tool-row pl-group-tools"><span className="pl-tool-label">分組</span><Space size={[4, 4]} wrap className="pl-group-bar">
+        {groups.map((group, index) => <Tooltip key={index} title={allSelected.length ? `切換選取文字至「${group.name}」` : '請先選取文字'}>
+          <Button size="small" type={selectedGroupIds.size === 1 && selectedGroupId === index ? 'primary' : 'default'} disabled={!allSelected.length || !view.showText || busy || saving} onMouseDown={event => event.preventDefault()} onClick={() => patch({ groupId: index })}><GroupName name={group.name} index={index} /></Button>
+        </Tooltip>)}
+        {!groups.length && <span className="pl-muted">尚無分組</span>}
+      </Space></div>
       <div className="pl-tool-row pl-display-tools"><span className="pl-tool-label">顯示</span><Space size={[8, 4]} wrap>
         <Button size="small" aria-label="切換深淺主題" onClick={onTheme}>{theme === 'dark' ? '淺色' : '深色'}</Button>
         <Select size="small" aria-label="縮放" value={view.zoom} onChange={zoom => setView(value => ({ ...value, zoom }))} options={[...new Set([.5, .75, 1, 1.5, 2, 3, view.zoom])].sort((a, b) => a - b).map(value => ({ value, label: value === 1 ? '適合寬度' : `${Math.round(value * 100)}%` }))} />
@@ -313,19 +329,17 @@ function OfflineEditor({ session, fileHandle, setFileHandle, onDirty, busy, erro
       <ContinuousPages project={project} controller={controller} selection={selection} textPreview={textPreview} onSelect={select} onAdjust={adjust} zoom={view.zoom} onZoom={zoom => setView(value => ({ ...value, zoom }))} compare={view.compare} clean={view.clean} difference={view.difference} differenceColor={view.differenceColor} differenceOpacity={view.differenceOpacity} showText={view.showText} showMeasure={view.showMeasure && hasMeasurements} jump={jump}
         imageSources={imageSources} onCurrent={id => { setCurrent(id); setSelection(value => value.ids.length ? value : { page: id, ids: [] }) }} onMeasure={() => {}} onPointer={value => { pointer.current = value }} onFontWheel={event => !!pointer.current && adjust({ kind: 'font', delta: event.deltaY < 0 ? 2 : -2 })} onInteractionChange={setInteracting} />
       <aside className="pl-inspector" aria-label="文字編輯"><div className="pl-inspector-title"><h2>文字編輯</h2></div>
-        <LineBreakControls controller={controller} selection={selection} preview={textPreview} onPreview={setTextPreview} disabled={!view.showText || interacting} onApplied={() => setTextPreview(null)} />
         {!!allSelected.length && <p className="pl-muted">已選 {Object.keys(selectionPages(selection)).length} 頁 · {allSelected.length} 框</p>}
-        <details open className="pl-groups-top"><summary>分組</summary><Space wrap>{groups.map((group, index) => <Button key={index} size="small" disabled={!allSelected.length || !view.showText} onClick={() => patch({ groupId: index })}><GroupName name={group.name} index={index} /></Button>)}{!groups.length && <span className="pl-muted">尚無分組</span>}</Space></details>
         {first ? <fieldset className="pl-offline-fields" disabled={!view.showText || busy || saving}>
           <label>文字 {selected.length > 1 && `· 本頁已選 ${selected.length} 條`}<Input.TextArea aria-label="文字內容" autoSize={{ minRows: 3, maxRows: 7 }} value={first.text} onChange={e => patch({ text: e.target.value }, false)} /></label>
           <div className="pl-two-fields"><label>X 位置（像素）<InputNumber aria-label="X 位置（像素）" value={state ? Math.round(first.x * state.data.width * 10) / 10 : 0} onChange={value => moveSelected('x', value)} /></label><label>Y 位置（像素）<InputNumber aria-label="Y 位置（像素）" value={state ? Math.round(first.y * state.data.height * 10) / 10 : 0} onChange={value => moveSelected('y', value)} /></label></div>
-          <AlignmentControls controller={controller} selection={selection} pageLabel={`第 ${session.pages.findIndex(page => page.id === selection.page) + 1} 頁`} disabled={!view.showText} />
           <div className="pl-two-fields"><label>角度<InputNumber aria-label="角度" value={mixed('rotation') ? null : first.rotation} placeholder="混合" min={-180} max={180} onChange={value => value !== null && patch({ rotation: value })} /></label><label>方向<Select aria-label="方向" value={mixed('orientation') ? undefined : first.orientation} placeholder="混合" onChange={orientation => patch({ orientation })} options={[{ value: 'vertical', label: '直排' }, { value: 'horizontal', label: '橫排' }]} /></label></div>
           <LocalFontPicker browserOnly value={first.font} values={allSelected.map(item => item.font)} mixed={mixed('font')} selectionKey={allSelected.map(item => item._id).join(',')} onChange={font => patch({ font })} disabled={!view.showText} />
           <div className="pl-four-fields"><label>字級<InputNumber aria-label="字級" value={mixed('font-size') ? null : first['font-size']} min={1} max={999} onChange={value => value !== null && patch({ 'font-size': value })} /></label><label>文字色<input aria-label="文字色" type="color" value={color(first.color)} onChange={e => patch({ color: e.target.value })} /></label><label>描邊粗細<InputNumber aria-label="描邊粗細" value={mixed('stroke-weight') ? null : first['stroke-weight']} min={0} max={99} onChange={value => value !== null && patch({ 'stroke-weight': value })} /></label><label>描邊色<input aria-label="描邊色" type="color" value={color(first['stroke-color'])} onChange={e => patch({ 'stroke-color': e.target.value })} /></label></div>
           <Space wrap><Button onClick={duplicate}>複製</Button><Button danger onClick={remove}>刪除</Button></Space>
         </fieldset> : <p className="pl-muted">雙擊文字可原位編輯；雙擊底圖新增文字。Shift 點選可跨頁多選。</p>}
         <details open><summary>本頁文字</summary><div className="pl-items-list">{state?.data.items.map((item, index) => <button key={item._id} className={selectionIds(selection, state.data.id).includes(item._id) ? 'active' : ''} onClick={event => { select(selectTextItem(selection, state.data.id, item._id, event.shiftKey)); setJump({ id: state.data.id, x: item.x, y: item.y, version: performance.now() }) }}><span>{index + 1}. {item.text || '空文字'}</span><small>{typeof item.groupId === 'number' && groups[item.groupId] ? groups[item.groupId].name : '未分組'} · 字級 {item['font-size']}</small></button>)}</div></details>
+        <LineBreakControls controller={controller} selection={selection} preview={textPreview} onPreview={setTextPreview} disabled={!view.showText || interacting} onApplied={() => setTextPreview(null)} />
       </aside>
       <aside className="pl-inspector pl-question-inspector" aria-label="疑問記錄"><OfflineQuestions session={session} controller={controller} selection={selection} onChange={markDirty} onDraftChange={setQuestionDraft} onNavigate={navigate} /></aside>
     </div>

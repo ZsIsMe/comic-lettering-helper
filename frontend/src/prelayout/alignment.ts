@@ -1,12 +1,14 @@
-import { moved, type Selection } from './geometry'
+import { moved, selectionPages, type Selection } from './geometry'
 import type { EditorState } from './editor-state'
 import type { PageMeasurement, TextRect } from './layout-review'
 import type { Item, PageData } from './types'
 
 export type AlignmentOperation = 'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom'
   | 'gap-x' | 'gap-y' | 'centers-x' | 'centers-y'
+export type FontSizeUnifyMode = 'max' | 'min'
 export const isDistribution = (operation: AlignmentOperation) => operation.startsWith('gap-') || operation.startsWith('centers-')
 const epsilon = 1e-6
+const validFontSize = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0
 
 /** Translate measured, painted AABBs in original pixels; retain all item styling. */
 export function alignedItems(page: PageData, ids: readonly string[], rects: Record<string, TextRect>, operation: AlignmentOperation): Item[] {
@@ -75,4 +77,70 @@ export async function alignSelection(controller: EditorState, getSelection: () =
   if (items === snapshot.items) return 'noop'
   controller.edit(page, items)
   return 'applied'
+}
+
+/** Summarize selected font sizes across all selected pages for toolbar button state and tooltips. */
+export function selectionFontSizeSummary(controller: EditorState, selection: Selection): { count: number; min: number | null; max: number | null } {
+  const sizes: number[] = []
+  let count = 0
+  let allValid = true
+  for (const [pageId, rawIds] of Object.entries(selectionPages(selection))) {
+    const idSet = new Set(rawIds)
+    if (!idSet.size) continue
+    count += idSet.size
+    const state = controller.pages.get(pageId)
+    if (!state) { allValid = false; continue }
+    const matched = state.data.items.filter(item => idSet.has(item._id))
+    if (matched.length !== idSet.size || new Set(matched.map(item => item._id)).size !== matched.length) {
+      allValid = false
+      continue
+    }
+    for (const item of matched) {
+      const size = item['font-size']
+      if (validFontSize(size)) sizes.push(size)
+      else allValid = false
+    }
+  }
+  if (!count || !allValid || sizes.length !== count) return { count, min: null, max: null }
+  return { count, min: Math.min(...sizes), max: Math.max(...sizes) }
+}
+
+/** Unify font-size across all selected frames (including cross-page selections) as one undoable batch. */
+export function unifySelectionFontSize(controller: EditorState, selection: Selection, mode: FontSizeUnifyMode): { status: 'applied' | 'noop'; target: number; count: number } {
+  controller.finishTextDraft()
+  const pages = Object.entries(selectionPages(selection))
+    .map(([pageId, rawIds]) => [pageId, [...new Set(rawIds)]] as const)
+    .filter(([, ids]) => ids.length > 0)
+  const resolved: { pageId: string; items: Item[]; selectedIds: Set<string> }[] = []
+  const sizes: number[] = []
+  for (const [pageId, ids] of pages) {
+    const state = controller.pages.get(pageId)
+    if (!state) throw new Error('請先載入所選頁面。')
+    const idSet = new Set(ids)
+    const matched = state.data.items.filter(item => idSet.has(item._id))
+    if (matched.length !== idSet.size || new Set(matched.map(item => item._id)).size !== matched.length) {
+      throw new Error('選取的文字框已變更，請重新選取。')
+    }
+    for (const item of matched) {
+      const size = item['font-size']
+      if (!validFontSize(size)) throw new Error('部分文字框字級無效，未套用任何修改。')
+      sizes.push(size)
+    }
+    resolved.push({ pageId, items: state.data.items, selectedIds: idSet })
+  }
+  if (sizes.length < 2) throw new Error('統一字級需要至少 2 個文字框。')
+  const target = mode === 'max' ? Math.max(...sizes) : Math.min(...sizes)
+  const updates = new Map<string, Item[]>()
+  for (const { pageId, items, selectedIds } of resolved) {
+    let changed = false
+    const next = items.map(item => {
+      if (!selectedIds.has(item._id) || Math.abs(item['font-size'] - target) < epsilon) return item
+      changed = true
+      return { ...item, 'font-size': target, match_status: 'manual' as const }
+    })
+    if (changed) updates.set(pageId, next)
+  }
+  if (!updates.size) return { status: 'noop', target, count: sizes.length }
+  controller.editBatch(updates)
+  return { status: 'applied', target, count: sizes.length }
 }

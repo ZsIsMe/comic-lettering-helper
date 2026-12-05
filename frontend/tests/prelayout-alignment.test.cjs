@@ -117,3 +117,70 @@ for (const cause of ['version', 'selection', 'state', 'inline-draft']) test(`asy
   assert.equal(await pending, 'stale')
   assert.deepEqual(controller.pages.get('page').data.items, before); assert.equal(state.undo.length, history)
 })
+
+test('unifySelectionFontSize applies max and min across selected frames with one undo/redo step and leaves unselected untouched', () => {
+  const { unifySelectionFontSize, selectionFontSizeSummary, controller, state } = harness()
+  const selection = { page: 'page', ids: ['a', 'b', 'c'] }
+  assert.deepEqual(selectionFontSizeSummary(controller, selection), { count: 3, min: 20, max: 28 })
+  const before = structuredClone(state.data.items)
+  const maxResult = unifySelectionFontSize(controller, selection, 'max')
+  assert.deepEqual(maxResult, { status: 'applied', target: 28, count: 3 })
+  assert.deepEqual(state.data.items.map(item => item['font-size']), [28, 28, 28, 32])
+  assert.equal(state.data.items[0].match_status, 'manual')
+  assert.equal(state.data.items[2].match_status, undefined)
+  assert.equal(state.undo.length, 1)
+  controller.undo('page')
+  assert.deepEqual(state.data.items, before)
+  const minResult = unifySelectionFontSize(controller, selection, 'min')
+  assert.deepEqual(minResult, { status: 'applied', target: 20, count: 3 })
+  assert.deepEqual(state.data.items.map(item => item['font-size']), [20, 20, 20, 32])
+  assert.equal(state.undo.length, 1)
+  const noopResult = unifySelectionFontSize(controller, selection, 'min')
+  assert.deepEqual(noopResult, { status: 'noop', target: 20, count: 3 })
+  assert.equal(state.undo.length, 1)
+})
+
+test('unifySelectionFontSize supports cross-page selections atomically and finishes inline draft first', () => {
+  const { unifySelectionFontSize, selectionFontSizeSummary, controller, state } = harness()
+  const page2Items = [
+    { _id: 'p2-a', text: 'x', x: .5, y: .5, 'font-size': 42, rotation: 0, orientation: 'vertical', color: '#000', 'stroke-color': '#fff', 'stroke-weight': 0 },
+    { _id: 'p2-keep', text: 'y', x: .6, y: .6, 'font-size': 18, rotation: 0, orientation: 'vertical', color: '#000', 'stroke-color': '#fff', 'stroke-weight': 0 },
+  ]
+  const state2 = { data: { id: 'page2', name: '第二頁', width: 1000, height: 500, items: page2Items, measure: [], revision: 0, clean: null, sha256: '' }, undo: [], redo: [], dirty: false, version: 0, error: '', saving: false, conflict: false }
+  controller.pages.set('page2', state2)
+  const selection = { page: 'page', ids: ['a'], byPage: { page: ['a'], page2: ['p2-a'] } }
+  assert.deepEqual(selectionFontSizeSummary(controller, selection), { count: 2, min: 20, max: 42 })
+  let finished = false
+  const session = controller.beginTextDraft('page', () => { finished = true; session.end() })
+  const result = unifySelectionFontSize(controller, selection, 'max')
+  assert.equal(finished, true)
+  assert.deepEqual(result, { status: 'applied', target: 42, count: 2 })
+  assert.equal(state.data.items[0]['font-size'], 42)
+  assert.equal(state2.data.items[0]['font-size'], 42)
+  assert.equal(state2.data.items[1]['font-size'], 18)
+  // Only page 1 changed, so undo restores page 1 in one step.
+  controller.undo('page')
+  assert.equal(state.data.items[0]['font-size'], 20)
+  // Now test min where both pages change (page1 stays 20, page2 drops 42 -> 20) and cross-page batch undo when both pages change.
+  state.data.items[0]['font-size'] = 24
+  state.data.items[1]['font-size'] = 30
+  const multi = { page: 'page', ids: ['a', 'b'], byPage: { page: ['a', 'b'], page2: ['p2-a'] } }
+  assert.deepEqual(unifySelectionFontSize(controller, multi, 'min'), { status: 'applied', target: 24, count: 3 })
+  assert.equal(state.data.items[1]['font-size'], 24)
+  assert.equal(state2.data.items[0]['font-size'], 24)
+  controller.undo('page')
+  assert.equal(state.data.items[1]['font-size'], 30)
+  assert.equal(state2.data.items[0]['font-size'], 42)
+})
+
+test('unifySelectionFontSize rejects fewer than 2 items, stale IDs, unloaded pages, or invalid font sizes', () => {
+  const { unifySelectionFontSize, selectionFontSizeSummary, controller, state } = harness()
+  assert.throws(() => unifySelectionFontSize(controller, { page: 'page', ids: ['a'] }, 'max'), /至少 2/)
+  assert.deepEqual(selectionFontSizeSummary(controller, { page: 'page', ids: ['a', 'missing'] }), { count: 2, min: null, max: null })
+  assert.throws(() => unifySelectionFontSize(controller, { page: 'page', ids: ['a', 'missing'] }, 'max'), /已變更/)
+  assert.deepEqual(selectionFontSizeSummary(controller, { page: 'page', ids: ['a', 'b'], byPage: { page: ['a', 'b'], unloaded: ['x'] } }), { count: 3, min: null, max: null })
+  assert.throws(() => unifySelectionFontSize(controller, { page: 'unloaded', ids: ['a', 'b'] }, 'max'), /請先載入/)
+  state.data.items[0]['font-size'] = 0
+  assert.deepEqual(selectionFontSizeSummary(controller, { page: 'page', ids: ['a', 'b'] }), { count: 2, min: null, max: null })
+  assert.throws(() => unifySelectionFontSize(controller, { page: 'page', ids: ['a', 'b'] }, 'min'), /字級無效/)
+})
