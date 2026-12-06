@@ -6,6 +6,7 @@ async function until(fn,label){const start=Date.now();while(!await fn()){if(Date
  const browser=await chromium.launch({headless:true,...(process.env.PRELAYOUT_CHROME?{executablePath:process.env.PRELAYOUT_CHROME}:{})});
  const context=await browser.newContext({viewport:{width:1440,height:1000}});context.setDefaultTimeout(15000);const page=await context.newPage(), errors=[];page.on('pageerror',e=>errors.push(e.message));
  const button=text=>page.getByRole('button',{name:new RegExp('^'+text.split('').join('\\s*')+'$')});
+ const fileAction=async text=>{await page.getByRole('button',{name:/匯入／匯出/}).click();await button(text).click()};
  const saved=async()=>{await button('保存').click();await until(async()=>await page.locator('.pl-title .ant-tag').innerText()==='已保存','save')};
  let createdId;
  try{
@@ -21,7 +22,7 @@ async function until(fn,label){const start=Date.now();while(!await fn()){if(Date
   const read=async()=> (await page.request.get(api+'/pages/'+pid)).json();
   await page.locator('.pl-page').dblclick({position:{x:150,y:200}});await page.locator('.pl-text').waitFor();await saved();
   assert.equal((await read()).items.length,1);
-  await button('開啟 Meo.json').click();await page.locator('.pl-tool-row input[type=file]').setInputFiles(path.join(output,'sample_bt.json'));
+  await fileAction('匯入排版（Meo JSON）');await page.locator('.pl-tool-row input[type=file]').setInputFiles(path.join(output,'sample_bt.json'));
   await page.getByRole('dialog').filter({hasText:'確認匯入譯稿'}).waitFor();await button('匯入').click();await until(async()=>await page.locator('.pl-text').count()===35,'BT imported');
   await page.locator('.pl-text').first().click();
   await page.locator('.pl-inspector textarea').fill('編輯\n換行');await saved();let local=await read();const id=local.items[0]._id;assert.equal(local.items[0].text,'編輯\n換行');
@@ -41,15 +42,15 @@ async function until(fn,label){const start=Date.now();while(!await fn()){if(Date
   await page.unroute('**/api/prelayout/projects/*/pages/*/text');await saved();assert.equal((await read()).items[0].text,'失敗後保留');
   // Model-free LabelPlus import retains the outside group and labels drafts unmatched.
   const lp='1, 0\n-\n對話\n框外\n-\n備註\n>>>>>>>>[001.png]<<<<<<<<\n----------------[1]----------------[0.5,0.3,1]\n對話內容\n----------------[2]----------------[0.6,0.3,2]\n音效\n';
-  await button('匯入LP.txt').click();await page.locator('.pl-tool-row input[type=file]').setInputFiles({name:'fixture.txt',mimeType:'text/plain',buffer:Buffer.from(lp)});await button('匯入').click();await until(async()=>await page.locator('.pl-text').count()===2,'LabelPlus imported');
+  await fileAction('匯入譯文（LP TXT）');await page.locator('.pl-tool-row input[type=file]').setInputFiles({name:'fixture.txt',mimeType:'text/plain',buffer:Buffer.from(lp)});await button('匯入').click();await until(async()=>await page.locator('.pl-text').count()===2,'LabelPlus imported');
   local=await read();assert.deepEqual(local.items.map(i=>i.groupId),[0,1]);assert(local.items.every(i=>i.match_status==='unmatched'));
   await button('下一個待處理').click();assert.equal(await page.locator('.pl-text.selected').count(),1);
-  await button('上傳去字圖').click();await page.locator('.pl-tool-row input[type=file]').setInputFiles({name:'001.png',mimeType:'image/png',buffer:fs.readFileSync(path.join(output,'sample.png'))});
+  await fileAction('上傳去字圖');await page.locator('.pl-tool-row input[type=file]').setInputFiles({name:'001.png',mimeType:'image/png',buffer:fs.readFileSync(path.join(output,'sample.png'))});
   await until(async()=>!!(await (await page.request.get(api)).json()).pages[0].clean,'clean image paired');
   assert.equal(await button('導出項目').count(),0);
-  const event=page.waitForEvent('download');await button('匯出 Meo.json').click();const download=await event;assert.equal(download.suggestedFilename(),'Meo.json');const bt=path.join(output,'Meo.json');await download.saveAs(bt);
+  const event=page.waitForEvent('download');await fileAction('匯出目前排版');const download=await event;assert.equal(download.suggestedFilename(),'Meo.json');const bt=path.join(output,'Meo.json');await download.saveAs(bt);
   const exported=JSON.parse(fs.readFileSync(bt));assert.deepEqual(exported.transMap['001.png'].map(i=>i.groupId),[0,1]);
-  await button('開啟 Meo.json').click();await page.locator('.pl-tool-row input[type=file]').setInputFiles(bt);await button('匯入').click();
+  await fileAction('匯入排版（Meo JSON）');await page.locator('.pl-tool-row input[type=file]').setInputFiles(bt);await button('匯入').click();
   await until(async()=>!await page.locator('.ant-modal-wrap:visible').count(),'BT roundtrip');
   const imported=await(await page.request.get(api)).json();const items=(await read()).items;
   assert.equal(items.length,2);assert(imported.pages[0].clean);

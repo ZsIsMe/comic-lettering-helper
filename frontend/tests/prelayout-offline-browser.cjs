@@ -29,7 +29,7 @@ async function run() {
     assert.equal(imported.status(), 200)
     await online.addInitScript(id => localStorage.setItem('pl-last-project', id), project.id)
     await online.goto(base + '/#/prelayout')
-    await online.getByRole('button', { name: /匯入與準備/ }).click()
+    await online.getByRole('button', { name: /匯入／匯出/ }).click()
     const downloaded = online.waitForEvent('download')
     await online.getByRole('button', { name: '匯出離線編輯包' }).click()
     const archive = path.join(temp, 'project.zip'), folder = path.join(temp, 'unpacked')

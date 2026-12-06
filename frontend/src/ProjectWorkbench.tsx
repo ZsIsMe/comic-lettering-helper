@@ -96,7 +96,7 @@ export default function ProjectWorkbench({ onReadyToLeave }: { onReadyToLeave?: 
         try {
           await api(`${projectUrl(project.id)}/detect`, json('POST', { expected_revision: project.revision, missing_only: true, options: createDetectionOptions }))
         } catch (err) {
-          setCreateDetectionError(`項目已建立，但自動檢測未啟動：${err instanceof Error ? err.message : String(err)}。已匯入 Mask 保留，可按「補充缺少的 Mask」重試。`)
+          setCreateDetectionError(`項目已建立，但自動檢測未啟動：${err instanceof Error ? err.message : String(err)}。已匯入 Mask 保留，可按「只偵測沒有 Mask 的頁面」重試。`)
         }
       }
       setCreateOpen(false); setSources([]); setMasks([]); setRepairScopeFile(null); setName(''); open(project); await reload()
@@ -513,7 +513,7 @@ function ProjectWorkspace({ initial, initialError, gpuOwner, onExit, onReadyToLe
           detectedTextUrl={page.detected_text ? assetUrl(project.id, page.detected_text) : undefined}
           scopePageId={page.id} repairScope={project.repair_scope} onSaveRepairScope={saveRepairScope} onExportRepairScope={exportRepairScope}
           onSave={saveEdit} onDirty={setDirty} onRepairMaskChange={value => setLiveRepair(previous => ({ ...previous, [page.id]: value }))} disabled={busy} />}
-        {project.pages.some(p => !p.mask_ready) && <Button disabled={busy || !!gpuOwner || detecting || !detectionCanConfigure} onClick={() => void detect(true)}>補充缺少的 Mask</Button>}
+        {project.pages.some(p => !p.mask_ready) && <Button disabled={busy || !!gpuOwner || detecting || !detectionCanConfigure} onClick={() => void detect(true)}>只偵測沒有 Mask 的頁面</Button>}
         {detection?.error && <Alert type="error" message="自動檢測未完成，請重試；若持續失敗，請聯絡管理員查看檢測日誌。" />}
       </>}
       {step === 1 && <>

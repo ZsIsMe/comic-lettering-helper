@@ -128,15 +128,16 @@ async function until(fn, label, timeout = 12000) {
     await page.locator('.pl-text').first().click()
     await page.getByLabel('字級', { exact: true }).fill('72'); await page.getByLabel('字級', { exact: true }).press('Tab'); await save()
     const manualBefore = (await readPage()).items[0]
-    await page.getByText('偵測與字級', { exact: true }).click()
-    await page.getByRole('button', { name: '匹配譯文', exact: true }).click()
+    await page.getByRole('button', { name: /偵測與匹配/ }).click()
+    await page.getByRole('button', { name: '匹配現有譯文', exact: true }).click()
     await page.getByRole('button', { name: /套\s*用/, exact: true }).click()
     await until(async () => !await page.locator('.ant-modal-wrap:visible').count(), 'matching completed', 20000)
     assert.equal((await readPage()).items[0]['font-size'], manualBefore['font-size']); assert.equal(JSON.stringify((await readPage()).measure), measureBefore)
     await page.getByRole('button', { name: /撤\s*銷/, exact: true }).click(); await save()
     console.log('PASS manual matching protection and read-only measure')
 
-    const downloadEvent = page.waitForEvent('download'); await page.getByRole('button', { name: '匯出 Meo.json', exact: true }).click(); const download = await downloadEvent
+    await page.getByRole('button', { name: /匯入／匯出/ }).click()
+    const downloadEvent = page.waitForEvent('download'); await page.getByRole('button', { name: '匯出目前排版', exact: true }).click(); const download = await downloadEvent
     const btFile = path.join(output, 'export_bt.json'); await download.saveAs(btFile)
     const exported = JSON.parse(fs.readFileSync(btFile)); assert(!('_id' in exported.transMap['001.png'][0])); assert(exported.transMap['001.png'][0].fixture_unknown.retained)
     await page.screenshot({ path: path.join(output, 'editor.png') })

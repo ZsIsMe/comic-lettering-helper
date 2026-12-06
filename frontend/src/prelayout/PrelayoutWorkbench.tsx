@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { DownOutlined, MoonOutlined, SunOutlined, UpOutlined } from '@ant-design/icons'
-import { Alert, Button, Checkbox, ConfigProvider, Empty, Input, InputNumber, Modal, Popover, Select, Space, Spin, Tag, Tooltip, message, theme } from 'antd'
+import { Alert, Button, Checkbox, ConfigProvider, Dropdown, Empty, Input, InputNumber, Modal, Popover, Select, Space, Spin, Tag, Tooltip, message, theme } from 'antd'
 import { base, body, files, projectPath, request } from './api'
 import { type Availability, type Detection, type Item, type Project, activeDetection, uid } from './types'
 import { EditorState } from './editor-state'
@@ -39,9 +39,9 @@ import './styles.css'
 
 const showCleanUpload = false
 const detectionMethodOptions = [
-  { value: 'ocr_aligned', label: 'OCR 對齊逐字計算' },
-  { value: 'single_char', label: '單字框計算' },
-  { value: 'fixed', label: '固定字體大小' },
+  { value: 'ocr_aligned', label: '辨識原文並估字級' },
+  { value: 'single_char', label: '只估字級' },
+  { value: 'fixed', label: '使用指定字級' },
 ]
 
 const lightTheme = { algorithm: theme.defaultAlgorithm }
@@ -188,7 +188,7 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
   const inlinePendingChanged = useCallback((pending: boolean) => { exportGuard.setPending('inline', pending); setInlineQuestionPending(pending) }, [exportGuard])
   const [questionsPage, setQuestionsPage] = useState(initial.pages[0].id)
   const [showService, setShowService] = useState(view.showService)
-  const [moreToolsOpen, setMoreToolsOpen] = useState(false)
+  const [toolsMenu, setToolsMenu] = useState<'detection' | 'files' | 'help' | null>(null)
   const [detectionToolsOpen, setDetectionToolsOpen] = useState(false)
   const groupCatalogue = useSyncExternalStore(subscribeFontCatalogue, getFontCatalogue)
   const [groupCatalogueRefreshing, setGroupCatalogueRefreshing] = useState(false)
@@ -542,7 +542,7 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
     }
     const summary = await request<{ pages: number; items: number; groups: { name: string }[] }>(`${projectPath(project.id)}/imports`, { method: 'POST', body: form })
     let applyCtdBreaks = false
-    modal.confirm({ title: fromOcr ? '確認測試匯入 OCR' : '確認匯入譯稿', okText: '匯入', cancelText: '取消', content: <><p>{summary.pages} 頁，共 {summary.items} 條文字。對應頁面的現有文字框會替換為{fromOcr ? '本次 OCR 原文' : '本次譯稿'}。</p><p>來源已有的原文、概括與註釋會保留；同頁同編號文本缺少的附加資訊沿用既有內容。來源明確填寫的內容優先。</p><p>分組：{summary.groups.length ? summary.groups.map((group, index) => <span key={`${index}-${group.name}`}><GroupName name={group.name} index={index} />{index < summary.groups.length - 1 ? '、' : ''}</span>) : '無分組'}；所有分組均保留。</p>
+    modal.confirm({ title: fromOcr ? '確認用 OCR 原文試排' : '確認匯入譯稿', okText: fromOcr ? '開始試排' : '匯入', cancelText: '取消', content: <><p>{summary.pages} 頁，共 {summary.items} 條文字。對應頁面的現有文字框會替換為{fromOcr ? '本次 OCR 原文' : '本次譯稿'}。</p><p>來源已有的原文、概括與註釋會保留；同頁同編號文本缺少的附加資訊沿用既有內容。來源明確填寫的內容優先。</p><p>分組：{summary.groups.length ? summary.groups.map((group, index) => <span key={`${index}-${group.name}`}><GroupName name={group.name} index={index} />{index < summary.groups.length - 1 ? '、' : ''}</span>) : '無分組'}；所有分組均保留。</p>
       {!fromOcr && <><Checkbox onChange={event => { applyCtdBreaks = event.target.checked }}>是否匹配斷句</Checkbox>
         <p className="pl-muted">預設保留原稿換行。勾選後採用與 CTD 原文行數相同的候選。兩種選擇都可在「調整斷句」比較各版本。</p></>}
     </>, onOk: () => execute(async () => {
@@ -559,8 +559,21 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
   }
   function exportOcr(format: 'lp' | 'meo') {
     if (operationCount.current || busy || activeDetection(task)) return
-    setMoreToolsOpen(false)
+    setToolsMenu(null)
     void execute(() => downloadOcr(project, format))
+  }
+  async function matchTranslation() {
+    if (!await controller.flush()) return
+    const candidate = await request<{ project_revision: number; summary: { automatic: number; manual: number } }>(`${projectPath(project.id)}/matches`, body({}))
+    const manual = selected.filter(item => item.match_status === 'manual').map(item => item._id)
+    let includeSelected = false
+    modal.confirm({ title: '套用自動匹配', okText: '套用', cancelText: '取消', content: <><p>將匹配 {candidate.summary.automatic} 條文字；保留 {candidate.summary.manual} 條人工修改。</p>{manual.length > 0 && <Checkbox onChange={e => { includeSelected = e.target.checked }}>同時重新匹配目前選取的 {manual.length} 條手動文字</Checkbox>}</>, onOk: async () => {
+      if (controller.dirty) throw new Error('預覽後文字已有修改，請保存並重新預覽匹配。')
+      // Load undo snapshots before publishing; the server checks the project revision atomically.
+      await Promise.all(project.pages.map(page => controller.load(page.id)))
+      const result = await request<Project>(`${projectPath(project.id)}/matches/apply`, body({ expected_revision: candidate.project_revision, manual: includeSelected ? { [selection.page]: manual } : {} }))
+      await controller.acceptRemote(); setProject(result)
+    } })
   }
   const onMeasure = useCallback((index: number, pageId: string) => {
     const state = controller.pages.get(pageId)
@@ -601,14 +614,14 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
       <div className="pl-group-editor-add"><Input disabled={busy} aria-label="新分組名稱" maxLength={80} value={newGroupName} placeholder="新分組名稱" onChange={event => { setNewGroupName(event.target.value); setGroupError('') }} onPressEnter={appendGroup} /><Button disabled={busy} onClick={appendGroup}>新增分組</Button></div>
       {groupError && <Alert type="error" showIcon message={groupError} />}
     </Modal>
-    <Modal title="偵測與字級" open={detectionToolsOpen} width={520} onCancel={() => { if (!busy) setDetectionToolsOpen(false) }} closable={!busy}
+    <Modal title="偵測原圖文字" open={detectionToolsOpen} width={520} onCancel={() => { if (!busy) setDetectionToolsOpen(false) }} closable={!busy}
       footer={<Button disabled={busy} onClick={() => setDetectionToolsOpen(false)}>關閉</Button>}>
       <div className="pl-detection-tools"><p className="pl-muted">{availability?.methods[method] ? `本地模型已就緒；提交時檢查 ${availability.device === 'mps' ? 'Apple GPU（MPS）' : 'CUDA GPU'}` : '尚未準備模型；可繼續人工編輯。'}</p>
           <Select aria-label="字級計算方式" value={method} onChange={setMethod} options={detectionMethodOptions} />
           <Checkbox checked={bubbleCentroid} onChange={e => setBubbleCentroid(e.target.checked)}>用 MangaLens 泡身質心定位</Checkbox>
           <div className="pl-two-fields"><label>{method === 'fixed' ? '固定字級' : '預設字級'}<InputNumber aria-label={method === 'fixed' ? '固定字級' : '預設字級'} value={fontBase} min={1} max={999} onChange={v => v !== null && setFontBase(v)} /></label><label>字級步長<InputNumber aria-label="字級步長" disabled={method === 'fixed'} value={fontStep} min={.1} max={100} onChange={v => v !== null && setFontStep(v)} /></label></div>
           {method === 'fixed' && <p className="pl-muted">保留文字框對齊與去字預覽；跳過 OCR、逐字框分析及字級校準。</p>}
-          <Button disabled={!availability?.methods[method] || !!availability?.gpu_owner || activeDetection(task)} onClick={() => void execute(async () => { setTask(await request<Detection>(`${projectPath(project.id)}/detections`, body({ method, font_size: fontBase, step: fontStep, bubble_centroid: bubbleCentroid }))) })}>{method === 'fixed' ? '生成 CTD／固定字級' : '生成 CTD／字級'}</Button>
+          <Button disabled={!availability?.methods[method] || !!availability?.gpu_owner || activeDetection(task)} onClick={() => void execute(async () => { setTask(await request<Detection>(`${projectPath(project.id)}/detections`, body({ method, font_size: fontBase, step: fontStep, bubble_centroid: bubbleCentroid }))) })}>開始偵測</Button>
           {task && <p>{task.state === 'measuring' && task.options?.method === 'fixed' ? '整理文字框' : ({ queued: '等候開始', validating: '檢查環境', detecting: '偵測文字', aligning: '對齊文字框', measuring: '量測字框', previewing: '生成去字預覽', calibrating: '計算字級', publishing: '保存偵測結果', completed: '偵測完成', failed: '偵測失敗', cancelling: '正在停止', cancelled: '已取消', recovery_required: '恢復任務中' } as Record<string, string>)[task.state] || task.state}{task.progress ? ` · ${task.progress.completed}／${task.progress.total} 頁` : ''} · {task.message}</p>}{activeDetection(task) && <Button danger onClick={() => void execute(async () => { setTask(await request<Detection>(`${projectPath(project.id)}/detections/cancel`, body({}))) })}>取消偵測</Button>}
           {task && <Button onClick={() => void execute(async () => {
             const response = await fetch(`${projectPath(project.id)}/detections/${task.id}/log`)
@@ -616,23 +629,10 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
             const url = URL.createObjectURL(await response.blob()), link = document.createElement('a')
             link.href = url; link.download = `${task.id}.log`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000)
           })}>下載偵測日誌</Button>}
-          <Button disabled={!project.detection_id && task?.state !== 'completed'} onClick={() => void execute(async () => {
-            if (!await controller.flush()) return
-            const candidate = await request<{ project_revision: number; summary: { automatic: number; manual: number } }>(`${projectPath(project.id)}/matches`, body({}))
-            const manual = selected.filter(item => item.match_status === 'manual').map(item => item._id)
-            let includeSelected = false
-            modal.confirm({ title: '套用自動匹配', okText: '套用', cancelText: '取消', content: <><p>將匹配 {candidate.summary.automatic} 條文字；保留 {candidate.summary.manual} 條人工修改。</p>{manual.length > 0 && <Checkbox onChange={e => { includeSelected = e.target.checked }}>同時重新匹配目前選取的 {manual.length} 條手動文字</Checkbox>}</>, onOk: async () => {
-              if (controller.dirty) throw new Error('預覽後文字已有修改，請保存並重新預覽匹配。')
-              // Load undo snapshots before publishing; the server checks the project revision atomically.
-              await Promise.all(project.pages.map(page => controller.load(page.id)))
-              const result = await request<Project>(`${projectPath(project.id)}/matches/apply`, body({ expected_revision: candidate.project_revision, manual: includeSelected ? { [selection.page]: manual } : {} }))
-              await controller.acceptRemote(); setProject(result)
-            } })
-          })}>匹配譯文</Button>
         {error && <Alert type="error" showIcon message={error} />}
       </div>
     </Modal>
-    <Modal title="圖片已匯入，是否進行 CTD 識別？" open={detectOpen} okText="開始識別" cancelText="稍後再說" confirmLoading={busy}
+    <Modal title="圖片已匯入，是否偵測原圖文字？" open={detectOpen} okText="開始偵測" cancelText="稍後再說" confirmLoading={busy}
       okButtonProps={{ disabled: !availability?.methods[method] || !!availability?.gpu_owner || activeDetection(task) }}
       onCancel={() => { if (!busy) setDetectOpen(false) }} onOk={() => void execute(async () => {
         if (!await controller.flush()) return
@@ -640,7 +640,7 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
         setDetectOpen(false)
       })}>
       <p>{method === 'fixed' ? '識別整個項目的文字框，直接套用固定字級；不執行 OCR、逐字框分析或字級校準。' : '識別整個項目的文字框與字級。完成後匯入 LP.txt，會自動匹配譯文。'}</p>
-      <Select aria-label="CTD 識別方式" value={method} onChange={setMethod} options={detectionMethodOptions} />
+      <Select aria-label="偵測方式" value={method} onChange={setMethod} options={detectionMethodOptions} />
           <Checkbox checked={bubbleCentroid} onChange={e => setBubbleCentroid(e.target.checked)}>用 MangaLens 泡身質心定位</Checkbox>
       {method === 'fixed' && <label className="pl-detection-fixed-size">固定字級<InputNumber aria-label="固定字級" value={fontBase} min={1} max={999} onChange={value => value !== null && setFontBase(value)} /></label>}
       <p>{!availability ? '正在檢查識別環境…' : !availability.methods[method] ? '尚未準備模型，可稍後再識別。' : availability.gpu_owner ? 'GPU 正忙，請稍後開始。' : '識別環境已就緒。'}</p>
@@ -649,18 +649,31 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
     <div id="pl-top-controls" className="pl-top-controls" hidden={!showTopControls}>
       <header className="pl-toolbar"><div className="pl-title"><Button size="small" disabled={busy} onClick={() => void leaveWorkspace(onExit)}>項目列表</Button><strong title={project.name}>{project.name}</strong><Tag color={errors.length ? 'red' : controller.dirty ? 'orange' : 'green'}>{saving ? '保存中' : controller.dirty ? '尚未保存' : '已保存'}</Tag></div>
         <Space size={4} wrap>
-          <Popover open={moreToolsOpen} onOpenChange={setMoreToolsOpen} trigger="click" placement="bottomRight" title="匯入與準備" content={<div className="pl-more-tools"><Space size={4} wrap>
-              {(['bt', 'labelplus', 'clean'] as const).filter((kind): boolean => kind !== 'clean' || showCleanUpload).map(kind => <Button size="small" key={kind} disabled={busy} onClick={() => { importKind.current = kind; if (fileInput.current) { fileInput.current.accept = kind === 'bt' ? '.json' : kind === 'labelplus' ? '.txt' : '.png,.jpg,.jpeg'; fileInput.current.multiple = kind === 'clean'; fileInput.current.click() } }}>{kind === 'bt' ? '開啟 Meo.json' : kind === 'labelplus' ? '匯入LP.txt' : '上傳去字圖'}</Button>)}
-              <Button size="small" disabled={busy || questionExportPending || inlineQuestionPending || activeDetection(task)} onClick={() => { setMoreToolsOpen(false); exportProject('meo') }}>匯出 Meo.json</Button>
-              <Button size="small" disabled={busy || activeDetection(task)} onClick={() => exportOcr('lp')}>匯出 OCR_LP.txt</Button>
-              <Button size="small" disabled={busy || activeDetection(task)} onClick={() => exportOcr('meo')}>匯出 OCR_Meo.json</Button>
-              <Button size="small" disabled={busy || activeDetection(task)} onClick={() => { setMoreToolsOpen(false); void execute(() => importFiles('ocr')) }}>測試匯入 OCR</Button>
-              <Button size="small" disabled={busy || questionExportPending || inlineQuestionPending || activeDetection(task)} onClick={() => { setMoreToolsOpen(false); exportProject('offline') }}>匯出離線編輯包</Button>
-              <Button size="small" onClick={() => { setMoreToolsOpen(false); setDetectionToolsOpen(true) }}>偵測與字級</Button>
-              <Button size="small" href="/downloads/LabelPlus_Ps_Script_ZS-1.8.0.zip" download="LabelPlus_Ps_Script_ZS-1.8.0.zip">配套PS腳本</Button>
-          </Space></div>}><Button size="small">匯入與準備 ▾{activeDetection(task) ? ' · 偵測中' : ''}</Button></Popover>
+          <Popover open={toolsMenu === 'detection'} onOpenChange={open => setToolsMenu(open ? 'detection' : null)} trigger="click" placement="bottomRight" title="偵測與匹配" content={<div className="pl-menu-actions">
+            <Button size="small" onClick={() => { setToolsMenu(null); setDetectionToolsOpen(true) }}>偵測原圖文字</Button>
+            <Button size="small" disabled={busy || activeDetection(task) || (!project.detection_id && task?.state !== 'completed')} onClick={() => { setToolsMenu(null); void execute(matchTranslation) }}>匹配現有譯文</Button>
+          </div>}><Button size="small">偵測與匹配 ▾{activeDetection(task) ? ' · 偵測中' : ''}</Button></Popover>
+          <Popover open={toolsMenu === 'files'} onOpenChange={open => setToolsMenu(open ? 'files' : null)} trigger="click" placement="bottomRight" title="匯入／匯出" content={<div className="pl-more-tools pl-file-tools">
+            <section><h3>匯入</h3><div className="pl-menu-actions">
+              {(['bt', 'labelplus', 'clean'] as const).filter((kind): boolean => kind !== 'clean' || showCleanUpload).map(kind => <Button size="small" key={kind} disabled={busy} onClick={() => { setToolsMenu(null); importKind.current = kind; if (fileInput.current) { fileInput.current.accept = kind === 'bt' ? '.json' : kind === 'labelplus' ? '.txt' : '.png,.jpg,.jpeg'; fileInput.current.multiple = kind === 'clean'; fileInput.current.click() } }}>{kind === 'bt' ? '匯入排版（Meo JSON）' : kind === 'labelplus' ? '匯入譯文（LP TXT）' : '上傳去字圖'}</Button>)}
+            </div></section>
+            <section><h3>OCR 原文</h3><div className="pl-menu-actions">
+              <Button size="small" disabled={busy || activeDetection(task)} onClick={() => { setToolsMenu(null); void execute(() => importFiles('ocr')) }}>用 OCR 原文試排</Button>
+              <Dropdown trigger={['click']} disabled={busy || activeDetection(task)} menu={{
+                items: [{ key: 'meo', label: 'JSON（Meo）' }, { key: 'lp', label: 'TXT（LabelPlus）' }],
+                onClick: ({ key }) => exportOcr(key === 'lp' ? 'lp' : 'meo'),
+              }}><Button size="small" disabled={busy || activeDetection(task)}>匯出 OCR 原文 ▾</Button></Dropdown>
+            </div></section>
+            <section><h3>匯出排版</h3><div className="pl-menu-actions">
+              <Button size="small" disabled={busy || questionExportPending || inlineQuestionPending || activeDetection(task)} onClick={() => { setToolsMenu(null); exportProject('meo') }}>匯出目前排版</Button>
+              <Button size="small" disabled={busy || questionExportPending || inlineQuestionPending || activeDetection(task)} onClick={() => { setToolsMenu(null); exportProject('offline') }}>匯出離線編輯包</Button>
+            </div></section>
+          </div>}><Button size="small">匯入／匯出 ▾</Button></Popover>
           <Button size="small" onClick={() => void execute(async () => { await controller.flush() })}>保存</Button>
-          <Button size="small" onClick={() => setShortcutOpen(true)}>快捷鍵</Button>
+          <Popover open={toolsMenu === 'help'} onOpenChange={open => setToolsMenu(open ? 'help' : null)} trigger="click" placement="bottomRight" title="說明與工具" content={<div className="pl-menu-actions">
+            <Button size="small" onClick={() => { setToolsMenu(null); setShortcutOpen(true) }}>快捷鍵</Button>
+            <Button size="small" href="/downloads/LabelPlus_Ps_Script_ZS-1.8.0.zip" download="LabelPlus_Ps_Script_ZS-1.8.0.zip">下載 Photoshop 腳本</Button>
+          </div>}><Button size="small">說明與工具 ▾</Button></Popover>
           <Checkbox checked={showService} onChange={e => setShowService(e.target.checked)}>服務狀態</Checkbox>
         </Space>
       </header>
@@ -732,7 +745,7 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
     </div>
     <Button className="pl-top-controls-toggle" icon={showTopControls ? <UpOutlined aria-hidden="true" /> : <DownOutlined aria-hidden="true" />}
       aria-controls="pl-top-controls" aria-expanded={showTopControls} onClick={() => {
-        setMoreToolsOpen(false)
+        setToolsMenu(null)
         setShowTopControls(value => !value)
       }}>
       {showTopControls ? '收起頂部' : '顯示頂部'}

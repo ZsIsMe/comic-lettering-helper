@@ -89,6 +89,9 @@
 .pl-more-tools>.ant-checkbox-wrapper{margin-top:10px;font-size:12px}
 .pl-more-tools .ant-checkbox-wrapper,.pl-more-tools .ant-btn{font-size:12px}
 .pl-more-tools .pl-difference-setting{font-size:12px}
+.pl-file-tools{width:min(280px,calc(100vw - 48px))}
+.pl-menu-actions{display:flex;flex-direction:column;align-items:stretch;gap:6px}
+.pl-menu-actions>.ant-btn{text-align:left}
 @media(max-width:1050px){.pl-compact-workspace .pl-page-nav-scope{display:none}}
 @media(max-width:760px){.pl-compact-workspace .pl-page-nav-name{display:none}.pl-compact-workspace .pl-title strong{max-width:22vw}}
 
