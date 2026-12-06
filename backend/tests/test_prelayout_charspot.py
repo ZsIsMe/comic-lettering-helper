@@ -150,18 +150,28 @@ def test_charspot_keeps_ctd_line_breaks_without_changing_calibration_records(
 ])
 def test_uncertain_or_interleaved_characters_do_not_invent_breaks(adapter, lines, boxes):
     characters = [{'ocr_text': str(index), 'model_bbox': box} for index, box in enumerate(boxes)]
-    assert adapter._ocr_lines(''.join(character['ocr_text'] for character in characters), characters, lines) == []
+    assert adapter._ocr_line_data(''.join(character['ocr_text'] for character in characters), characters, lines) == {}
+
+
+def test_unassigned_character_keeps_confirmed_ctd_boundary(adapter):
+    lines = [polygon(30, 20, 50, 70), polygon(0, 20, 20, 70)]
+    characters = [
+        {'ocr_text': '…', 'model_bbox': [55, 1, 62, 9]},
+        {'ocr_text': '甲', 'model_bbox': [32, 21, 49, 39]},
+        {'ocr_text': '乙', 'model_bbox': [1, 21, 19, 39]},
+    ]
+    assert adapter._ocr_line_data('…甲乙', characters, lines) == {'ocr_confirmed_breaks': [2]}
 
 
 def test_line_assignment_uses_clear_intersection_and_keeps_combined_tokens(adapter):
     lines = [polygon(7, 0, 15, 15), polygon(20, 0, 40, 40)]
     characters = [{'ocr_text': '!?', 'model_bbox': [1, 1, 11, 11]},
                   {'ocr_text': '雨', 'model_bbox': [22, 2, 35, 15]}]
-    assert adapter._ocr_lines('!?雨', characters, lines) == [
+    assert adapter._ocr_line_data('!?雨', characters, lines)['ocr_lines'] == [
         {'line_index': 0, 'ocr_text': '!?'}, {'line_index': 1, 'ocr_text': '雨'}]
     # Two containing polygons can still have a clearly dominant intersection.
-    assert adapter._ocr_lines('雨', [{'ocr_text': '雨', 'model_bbox': [0, 0, 10, 10]}],
-                              [polygon(0, 0, 10, 10), polygon(4, 4, 7, 7)]) == [
+    assert adapter._ocr_line_data('雨', [{'ocr_text': '雨', 'model_bbox': [0, 0, 10, 10]}],
+                                  [polygon(0, 0, 10, 10), polygon(4, 4, 7, 7)])['ocr_lines'] == [
         {'line_index': 0, 'ocr_text': '雨'}]
-    assert adapter._ocr_lines('別の文字', characters, lines) == []
-    assert adapter._ocr_lines('!?雨', characters, None) == []
+    assert adapter._ocr_line_data('別の文字', characters, lines) == {}
+    assert adapter._ocr_line_data('!?雨', characters, None) == {}

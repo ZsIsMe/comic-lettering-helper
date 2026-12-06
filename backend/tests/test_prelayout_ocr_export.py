@@ -189,11 +189,28 @@ def test_uncertain_merged_line_geometry_keeps_whole_ocr(source, boxes):
 
 
 @pytest.mark.parametrize('count', [None, 0, 2])
-def test_glyph_band_fallback_requires_ctd_to_report_one_line(source, count):
+def test_glyph_band_fallback_only_changes_orientation_for_single_ctd_line(source, count):
     _, project, _, raw, measure, _ = source
     missed_lines(source, MERGED_COLUMNS, source_line_count=count)
     item = ocr_translation(raw, measure, project['pages'])['transMap']['2.png'][0]
     assert item['text'] == '甲乙丙丁' and item['orientation'] == 'horizontal'
+
+
+def test_export_recovers_break_with_multiple_ctd_lines(source):
+    _, project, _, raw, measure, _ = source
+    _, measured = missed_lines(source, MERGED_COLUMNS, source_line_count=2, persist=False)
+    measured['orientation'] = 'vertical'
+    item = ocr_translation(raw, measure, project['pages'])['transMap']['2.png'][0]
+    assert item['text'] == '甲乙\n丙丁' and item['orientation'] == 'vertical'
+
+
+def test_export_preserves_confirmed_boundary_when_glyph_geometry_disagrees(source):
+    _, project, _, raw, measure, _ = source
+    recognized, measured = missed_lines(source, MERGED_COLUMNS, source_line_count=2, persist=False)
+    measured['orientation'] = 'vertical'
+    recognized['ocr_confirmed_breaks'] = [1]
+    item = ocr_translation(raw, measure, project['pages'])['transMap']['2.png'][0]
+    assert item['text'] == '甲\n乙丙丁'
 
 
 def test_existing_confirmed_ctd_line_breaks_take_precedence_over_glyph_bands(source):

@@ -4,9 +4,11 @@ from __future__ import annotations
 import copy
 import math
 import statistics
+from itertools import accumulate
 
 from .build_text_rect_update import _style_from_match
 from .data import number, validate_items, validate_measure
+from .ocr_line_recovery import recover_lines
 
 
 def _blocks(items):
@@ -87,8 +89,19 @@ def _aligned_bands(characters, boxes, orientation):
     return '\n'.join(''.join(characters[index]['ocr_text'] for index in group) for group in groups)
 
 
-def _infer_missed_lines(item, page):
-    """Recover a CTD merged line from uniform, clearly separated glyph bands."""
+def _confirmed_breaks(item):
+    offsets = item.get('ocr_confirmed_breaks', [])
+    text = item['ocr_text']
+    if (not isinstance(offsets, list)
+            or any(type(offset) is not int or not 0 < offset < len(text) for offset in offsets)
+            or any(left >= right for left, right in zip(offsets, offsets[1:]))
+            or offsets and ('\n' in text or '\r' in text)):
+        raise ValueError('OCR 確認換行位置無效')
+    return offsets
+
+
+def _infer_missed_lines(item, page, orientations):
+    """Recover separated lines from saved glyphs in their original OCR order."""
     characters = item.get('ocr_characters') or []
     text = item['ocr_text']
     if len(characters) < 4 or '\n' in text or '\r' in text:
@@ -96,7 +109,7 @@ def _infer_missed_lines(item, page):
     boxes = []
     tokens = []
     for character in characters:
-        if not isinstance(character, dict) or character.get('status') != 'accepted':
+        if not isinstance(character, dict) or character.get('status') not in ('accepted', 'no_ink'):
             return None
         token, box = character.get('ocr_text'), character.get('model_bbox')
         if (not isinstance(token, str) or not token or not isinstance(box, list) or len(box) != 4
@@ -109,13 +122,16 @@ def _infer_missed_lines(item, page):
         boxes.append(box)
     if ''.join(tokens) != text:
         return None
-    for axis in (0, 1):
-        sizes = [box[axis + 2] - box[axis] for box in boxes]
-        median = statistics.median(sizes)
-        if min(sizes) < .65 * median or max(sizes) > 1.6 * median:
-            return None
-    candidates = [(lines, orientation) for orientation in ('vertical', 'horizontal')
-                  if (lines := _aligned_bands(characters, boxes, orientation)) is not None]
+    sizes = [[box[axis + 2] - box[axis] for box in boxes] for axis in (0, 1)]
+    uniform = all(.65 * statistics.median(values) <= min(values)
+                  and max(values) <= 1.6 * statistics.median(values) for values in sizes)
+    if uniform and all(character['status'] == 'accepted' for character in characters):
+        straight = [(lines, orientation) for orientation in orientations
+                    if (lines := _aligned_bands(characters, boxes, orientation)) is not None]
+        if straight:
+            return straight[0] if len(straight) == 1 else None
+    candidates = [('\n'.join(lines), orientation) for orientation in orientations
+                  if (lines := recover_lines(characters, orientation)) is not None]
     return candidates[0] if len(candidates) == 1 else None
 
 
@@ -137,6 +153,7 @@ def validate_ocr_output(data, measure, pages):
             if not isinstance(item.get('ocr_characters'), list):
                 raise ValueError('OCR 逐字記錄格式無效')
             _export_text(item)
+            _confirmed_breaks(item)
             position = item.get('measure_item_index')
             if position is not None and (type(position) is not int or not 0 <= position < len(measured)
                                          or measured[position] is not sources[index]):
@@ -153,12 +170,18 @@ def ocr_translation(data, measure, pages):
         items = []
         for index, source_index in enumerate(sorted(recognized), 1):
             block = measured[source_index]
-            text = _export_text(recognized[source_index])
+            recognition = recognized[source_index]
+            text = _export_text(recognition)
             orientation = block.get('orientation', 'vertical')
-            if block.get('source_line_count') == 1 and '\n' not in text:
-                inferred = _infer_missed_lines(recognized[source_index], page)
-                if inferred is not None:
+            count = block.get('source_line_count')
+            if '\n' not in text and type(count) is int and count > 0:
+                confirmed = _confirmed_breaks(recognition)
+                orientations = ('vertical', 'horizontal') if count == 1 else (orientation,)
+                inferred = _infer_missed_lines(recognition, page, orientations)
+                if inferred and set(confirmed).issubset(accumulate(map(len, inferred[0].split('\n')[:-1]))):
                     text, orientation = inferred
+                elif confirmed:
+                    text = '\n'.join(text[start:end] for start, end in zip([0, *confirmed], [*confirmed, len(text)]))
             box = block['xyxy_pixel']
             center = block.get('center_normalized', [
                 (box[0] + box[2]) / (2 * page['width']),

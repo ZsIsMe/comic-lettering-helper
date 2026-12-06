@@ -86,38 +86,50 @@ def _character_line(box, polygons):
     return None
 
 
-def _ocr_lines(text, characters, lines):
+def _ocr_line_data(text, characters, lines):
     """Group the existing reading sequence without altering calibration samples."""
     if (not text or '\n' in text or '\r' in text or not characters
             or not isinstance(lines, list) or not lines
             or any(not character.get('ocr_text') for character in characters)):
-        return []
+        return {}
     if ''.join(character.get('ocr_text', '') for character in characters) != text:
-        return []
+        return {}
     polygons = []
     for line in lines:
         try:
             polygon = np.asarray(line, dtype=np.float32)
         except (TypeError, ValueError, OverflowError):
-            return []
+            return {}
         if (polygon.ndim != 2 or polygon.shape[1] != 2 or len(polygon) < 3
                 or not np.isfinite(polygon).all() or not cv2.isContourConvex(polygon)
                 or cv2.contourArea(polygon) <= 0):
-            return []
+            return {}
         polygons.append(polygon)
     groups = []
     seen = set()
+    confirmed_breaks = []
+    previous = None
+    offset = 0
+    complete = True
     for character in characters:
         line_index = _character_line(character.get('model_bbox'), polygons)
+        token = character['ocr_text']
+        if previous is not None and line_index is not None and previous != line_index:
+            confirmed_breaks.append(offset)
+        offset += len(token)
+        previous = line_index
         if line_index is None:
-            return []
+            complete = False
+            continue
         if not groups or groups[-1]['line_index'] != line_index:
             if line_index in seen:
-                return []
+                return {}
             seen.add(line_index)
             groups.append({'line_index': line_index, 'ocr_text': ''})
-        groups[-1]['ocr_text'] += character['ocr_text']
-    return groups
+        groups[-1]['ocr_text'] += token
+    if complete:
+        return {'ocr_lines': groups, 'ocr_line_method': 'ctd_character_boxes'}
+    return {'ocr_confirmed_breaks': confirmed_breaks} if confirmed_breaks else {}
 
 
 def run_charspot(images, measure, models, device, on_page=None):
@@ -154,10 +166,9 @@ def run_charspot(images, measure, models, device, on_page=None):
             characters = [_character_sample(character, mask[y1:y2, x1:x2], (x1, y1), index, orientation)
                           for index, character in enumerate(result.get('chars') or [])]
             text = str(result.get('text') or '')
-            lines = _ocr_lines(text, characters, original.get('lines'))
             output_items.append({**item, 'measure_item_index': item_index,
                                  'ocr_text': text, 'ocr_characters': characters,
-                                 **({'ocr_lines': lines, 'ocr_line_method': 'ctd_character_boxes'} if lines else {})})
+                                 **_ocr_line_data(text, characters, original.get('lines'))})
         output['pages'][name] = output_items
         if on_page is not None:
             on_page(page_index, len(pages))

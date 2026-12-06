@@ -125,7 +125,7 @@ CTD 的 headless `inpainted` 輸出直接保存為 `<stem>.npz`，唯一陣列 `
 
 worker 在輸出完整的正式 `measure.json`、逐頁量測、精簡單字框與 NPZ 並驗證後，才清除 `measure.debug.json` 及 `progressing/`。OCR 對齊任務保留 `measure_ocr.json` 供匯出讀取。正式 JSON 使用緊湊格式，頁面讀取沿用逐頁單字框。新建任務以 `cleanup_input_after_publish: true` 在結果存入項目、標記 completed 且程序退出後回收 input；失敗／取消保留，清理失敗不降級成功結果，啟動時可重試。
 
-OCR 匯出以項目目前已發布的偵測為來源，按頁名及 `source_block_index` 將 `measure_ocr.json` 的原文對上正式量測。新任務在清除 CTD 中間資料前，按原圖行框歸屬 CharSpot 逐字座標，沿識別順序重建框內換行，並保存可確認的行文。原始 `ocr_text` 留在偵測結果中供核對。CTD 判為一行且逐字座標與識別順序都清楚支持多行或多列時，匯出使用推導的換行和方向，直接復用已保存的逐字位置。`/export/ocr-lp` 以單一 OCR 群組、歸一化中心與逐框標籤輸出原文。`/export/ocr-meo` 產出相同框號，並附框、方向、字級及樣式。既有 Meo 匯出仍讀取已保存的編輯文字。
+OCR 匯出以項目目前已發布的偵測為來源，按頁名及 `source_block_index` 將 `measure_ocr.json` 的原文對上正式量測。新任務在清除 CTD 中間資料前，按原圖行框歸屬 CharSpot 逐字座標，保存完整分行或可確認的換行位置。匯出優先採用完整分行。分行不足時，以既有逐字位置估計共同斜率，沿閱讀順序補判換行，並保留所有已確認的換行位置。CTD 只判出一行時也可從逐字位置判定方向。原始 `ocr_text` 留在偵測結果中供核對。`/export/ocr-lp` 以單一 OCR 群組、歸一化中心與逐框標籤輸出原文。`/export/ocr-meo` 產出相同框號，並附框、方向、字級及樣式。既有 Meo 匯出仍讀取已保存的編輯文字。
 
 「測試匯入 OCR」在瀏覽器記憶體中將 `/export/ocr-meo` 的 JSON 交給同項目的 `/imports`。沿用 Meo 的預覽、確認及修訂號檢查，確認後套用並保留 OCR 換行。
 
