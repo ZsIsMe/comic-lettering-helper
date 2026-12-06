@@ -13,6 +13,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from prelayout_core.ocr_line_recovery import is_body_token, recover_line_groups
 from prelayout_core.vendor.font_size_calibration import (
     DEFAULT_FONT_SIZE_BASE,
     DEFAULT_FONT_SIZE_STEP,
@@ -413,9 +414,75 @@ def _iter_pages(measure: dict, page_filter: str | None) -> list[tuple[str, list[
     return list(pages.items())
 
 
+def _valid_bbox(box):
+    return (isinstance(box, (tuple, list)) and len(box) == 4
+            and all(type(value) in (int, float) and np.isfinite(value) for value in box)
+            and box[0] < box[2] and box[1] < box[3])
+
+
+def _covers_glyph(box, glyph):
+    width = max(0, min(box[2], glyph[2]) - max(box[0], glyph[0]))
+    height = max(0, min(box[3], glyph[3]) - max(box[1], glyph[1]))
+    return width * height >= .30 * (glyph[2] - glyph[0]) * (glyph[3] - glyph[1])
+
+
+def _remeasure_mixed_boxes(item, debug, ocr_size, raw_size):
+    fit = item['font_fit']
+    if (fit.get('status') != 'ready' or fit.get('accepted_character_count', 0) < 4
+            or raw_size < 1.5 * ocr_size):
+        return None
+    chars = item.get('ocr_characters') or []
+    orientation = item.get('orientation')
+    if (fit['accepted_character_count'] < len(chars) / 2
+            or not chars or any(not isinstance(char, dict) or not _valid_bbox(char.get('model_bbox'))
+                         or char.get('status') not in ('accepted', 'no_ink')
+                         or not isinstance(char.get('ocr_text'), str) or not char['ocr_text']
+                         for char in chars)
+            or ''.join(char['ocr_text'] for char in chars) != item.get('ocr_text')):
+        return None
+    groups = recover_line_groups(chars, orientation)
+    if not groups:
+        return None
+    ink_groups = []
+    for group in groups:
+        ink = [chars[i]['bbox'] for i in group if chars[i]['status'] == 'accepted'
+               and is_body_token(chars[i]['ocr_text']) and _valid_bbox(chars[i].get('bbox'))]
+        # A narrow punctuation-like mark gives weak evidence of a mixed box.
+        ink = [box for box in ink if min(box[2] - box[0], box[3] - box[1]) >= .45 * ocr_size]
+        if len(ink) < 2:
+            return None
+        ink_groups.append(ink)
+
+    axis = 0 if orientation == 'vertical' else 1
+    kept, removed = [], []
+    for candidate in debug.get('char_boxes', []):
+        box = candidate.get('bbox')
+        if not _valid_bbox(box):
+            return None
+        if (box[axis + 2] - box[axis] >= 1.5 * ocr_size
+                and sum(any(_covers_glyph(box, glyph) for glyph in group) for group in ink_groups) >= 2):
+            removed.append(box)
+        else:
+            kept.append(candidate)
+    if not removed or len(kept) < 3:
+        return None
+    from prelayout_core.vendor.new_detect_folder import (
+        _paragraph_font_size_from_char_boxes, _snap_font_size_to_grid,
+    )
+    detected, details = _paragraph_font_size_from_char_boxes(kept, orientation)
+    if detected is None or not details.get('accepted'):
+        return None
+    size = _snap_font_size_to_grid(detected, fit['default_font_size'], fit['font_size_step'])
+    if size >= raw_size:
+        return None
+    return size, {'raw_font_size': raw_size, 'detected_font_size': detected, 'method': details['method'],
+                  'retained_count': len(kept), 'mixed_boxes': removed}
+
+
 def apply_calibrated_font_sizes(
     measure: dict,
     output: dict,
+    measure_debug: dict | None = None,
 ) -> int:
     changed = 0
     engine = 'charspot_small' if output.get('ocr_engine') == 'charspot_small' else 'mit48'
@@ -424,6 +491,7 @@ def apply_calibrated_font_sizes(
         measure_items = measure_pages.get(page_name)
         if not isinstance(output_items, list) or not isinstance(measure_items, list):
             continue
+        debug_items = _debug_items_by_source(measure_debug or {}, page_name) if engine == 'charspot_small' else {}
         for output_item in output_items:
             if not isinstance(output_item, dict):
                 continue
@@ -461,6 +529,17 @@ def apply_calibrated_font_sizes(
             char_box_size = measure_item.get('font_size_char_box')
             if (isinstance(char_box_size, (int, float)) and not isinstance(char_box_size, bool)
                     and np.isfinite(char_box_size) and char_box_size > 0):
+                source = measure_item.get('source_block_index')
+                if source in debug_items and output_item.get('source_block_index') == source:
+                    raw_size = measure_item.get('font_size_char_box_raw', char_box_size)
+                    checked = _remeasure_mixed_boxes(output_item, debug_items[source], font_size, raw_size)
+                    if checked:
+                        char_box_size, validation = checked
+                        fit['char_box_validation'] = validation
+                        measure_item.setdefault('font_size_char_box_raw_method', measure_item.get('font_size_char_box_method'))
+                        measure_item['font_size_char_box_method'] = validation['method']
+                        measure_item['font_size_char_box_raw'] = raw_size
+                        measure_item['font_size_char_box'] = char_box_size
                 font_size = round(max(font_size, min(999.0, char_box_size)), 1)
                 measure_item['font_size_method'] = 'max_char_box_ocr_aligned'
                 fit['char_box_font_size'] = char_box_size

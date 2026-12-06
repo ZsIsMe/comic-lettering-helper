@@ -29,8 +29,79 @@ class FixtureDetector:
         return mask, mask, [SimpleNamespace(xyxy=[75, 70, 185, 305], lines=[line])]
 
 
+def check_mixed_char_box_calibration():
+    def ctd_box(x, y, w, h):
+        return {'bbox': [x, y, x + w, y + h], 'width': w, 'height': h}
+
+    def check(mode, retained_side=30, orientation='vertical'):
+        chars = []
+        for x in [50, 10]:
+            for y in [10, 45, 80]:
+                box = [x, y, x + 28, y + 28]
+                chars.append({'ocr_text': '字', 'model_bbox': box, 'bbox': box, 'status': 'accepted'})
+        fit = {'status': 'ready', 'suggested_font_size': 32, 'accepted_character_count': len(chars),
+               'default_font_size': 24, 'font_size_step': 2}
+        item = {'measure_item_index': 0, 'source_block_index': 4, 'ocr_text': '字' * len(chars),
+                'orientation': orientation, 'ocr_characters': chars, 'font_fit': fit}
+        if mode == 'one_column':
+            for i, char in enumerate(chars):
+                box = [50, 10 + 35 * i, 78, 38 + 35 * i]
+                char.update(model_bbox=box, bbox=box)
+        elif mode == 'text_mismatch':
+            item['ocr_text'] = '別'
+        elif mode == 'few_fits':
+            fit['accepted_character_count'] = 2
+        elif mode == 'inherited':
+            fit['status'] = 'ready_overlap_inherited'
+        elif mode == 'no_ocr':
+            fit['status'] = 'no_reliable_characters'
+        kept = [ctd_box(50, y, retained_side, retained_side) for y in [10, 45, 80]]
+        merged = [ctd_box(10, y, 68, 28) for y in [10, 45, 80]]
+        if mode == 'too_few_retained':
+            kept = kept[:2]
+        if mode == 'sound':
+            merged = [ctd_box(50, y, 68, 28) for y in [10, 45, 80]]
+        if orientation == 'horizontal':
+            # Rotate the right-to-left columns into top-to-bottom rows.
+            def rotate(box):
+                x1, y1, x2, y2 = box
+                return [y1, 150 - x2, y2, 150 - x1]
+            for char in chars:
+                char.update(bbox=rotate(char['bbox']), model_bbox=rotate(char['model_bbox']))
+            for box in kept + merged:
+                box.update(bbox=rotate(box['bbox']), width=box['height'], height=box['width'])
+        debug = {'font_size': {'page': [{'source_block_index': 4, 'char_boxes': kept + merged}]}}
+        measure_item = {'source_block_index': 4, 'font_size_char_box': 68, 'font_size': 68,
+                        'font_size_detected': 67, 'font_size_char_box_method': 'char_box_dual_signal'}
+        measure = {'pages': {'page': [measure_item]}}
+        output = {'pages': {'page': [item]}, 'ocr_engine': 'charspot_small'}
+        measure_ocr.apply_calibrated_font_sizes(measure, output, measure_debug=debug)
+        if mode == 'mixed':
+            assert measure_item['font_size'] == max(retained_side, 32)
+            assert measure_item['font_size_char_box_raw'] == 68
+            assert measure_item['font_size_char_box_raw_method'] == 'char_box_dual_signal'
+            assert measure_item['font_size_char_box_method'] == fit['char_box_validation']['method']
+            assert measure_item['font_size_detected'] == 67
+            assert measure_item['font_size_char_box'] == retained_side
+            assert fit['char_box_validation']['mixed_boxes'] == [box['bbox'] for box in merged]
+            expected = copy.deepcopy((measure, output))
+            assert measure_ocr.apply_calibrated_font_sizes(measure, output, measure_debug=debug) == 0
+            assert expected == (measure, output)
+        else:
+            assert measure_item['font_size'] == 68
+            assert 'char_box_validation' not in fit
+
+    check('mixed')
+    check('mixed', orientation='horizontal')
+    check('mixed', retained_side=40)
+    check('no_reduction', retained_side=70)
+    for mode in ('too_few_retained', 'one_column', 'text_mismatch', 'few_fits', 'inherited', 'no_ocr', 'sound'):
+        check(mode)
+
+
 def main():
     parser = argparse.ArgumentParser(); parser.add_argument('--output', type=Path, required=True); args = parser.parse_args()
+    check_mixed_char_box_calibration()
     core.TextDetector = FixtureDetector
     with tempfile.TemporaryDirectory(prefix='prelayout-probe-') as temporary:
         root = Path(temporary)

@@ -6,13 +6,13 @@ import statistics
 import unicodedata
 
 
-def _is_body(text):
+def is_body_token(text):
     # Prolongation marks and dots can have very different widths from letters.
     return any(unicodedata.category(char)[0] in 'LN' and char not in 'ー〜～'
                for char in text)
 
 
-def recover_lines(characters, orientation):
+def recover_line_groups(characters, orientation):
     """Preserve every token while recovering parallel lines in reading order.
 
     The caller validates boxes and their page bounds. Coordinates remain in
@@ -27,7 +27,7 @@ def recover_lines(characters, orientation):
                 (box[along] + box[along + 2]) / 2) for box in boxes]
     cross_sizes = [box[cross + 2] - box[cross] for box in boxes]
     along_sizes = [box[along + 2] - box[along] for box in boxes]
-    body = [index for index, character in enumerate(characters) if _is_body(character['ocr_text'])]
+    body = [index for index, character in enumerate(characters) if is_body_token(character['ocr_text'])]
     if len(body) < 4:
         return None
     cross_size = statistics.median(cross_sizes[index] for index in body)
@@ -95,4 +95,11 @@ def recover_lines(characters, orientation):
         overlap = min(first[1], second[1]) - max(first[0], second[0])
         if overlap < .3 * min(first[1] - first[0], second[1] - second[0]):
             return None
-    return [''.join(characters[index]['ocr_text'] for index in group) for group in groups]
+    return groups
+
+
+def recover_lines(characters, orientation):
+    groups = recover_line_groups(characters, orientation)
+    if groups:
+        return [''.join(characters[index]['ocr_text'] for index in group) for group in groups]
+    return None

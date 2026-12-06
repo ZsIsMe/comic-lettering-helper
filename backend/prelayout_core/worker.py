@@ -116,7 +116,7 @@ def run_ocr(folder, record, images, models):
     #     batch_size=32, save_crops=None, dry_run=False, on_page=on_page)
     # calibrated = load(output)
     calibrate_ocr_output(calibrated, default_font_size=record['options']['font_size'], font_size_step=record['options']['step'])
-    measure_ocr.apply_calibrated_font_sizes(measure, calibrated)
+    measure_ocr.apply_calibrated_font_sizes(measure, calibrated, measure_debug=load(images / 'ctd' / 'measure.debug.json'))
     measure['ocr_engine'] = calibrated['ocr_engine']
     measure['ocr_device'] = calibrated['device']
     # Provenance names describe external assets; archives must not depend on this host's paths.

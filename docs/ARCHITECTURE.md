@@ -10,6 +10,8 @@ CTD 以每個原文框的行多邊形數作為 `source_line_count`。LP.txt 與 
 
 新 `ocr_aligned` 任務預設使用 CharSpot-small。CTD 階段仍產生文字框、Mask、幾何對齊與單字框字級。OCR 階段按原 CTD 文字框裁切，將 CharSpot 的逐字框映射回原圖並量測框內墨跡，再交由共用 Noto 墨跡指標校準。最終字級仍取可靠單字框值與 OCR 校準值中的較大者。CharSpot 的偵測分數保存為 `detection_score`，沿用模型的字元偵測結果。
 
+OCR 校準時沿用本次 CTD 單字框中間資料。可靠的 OCR 分行可驗證單字框的墨跡是否來自同一行列，排除混入鄰行字的樣本後沿用原單字框公式和字級步長。獨立的「單字框計算」沿用 CTD 量測。
+
 開發者用 `deploy/setup-prelayout-models.py` 從固定版本下載或離線來源準備資產，雜湊沿用 worker 預檢的清單。鏡像驗收由 `deploy/verify.py --with-prelayout` 呼叫配置的隔離 Python 做依賴檢查。檢查分開回報依賴完整性和實際硬體可用性，推理任務仍使用既有的裝置預檢。
 
 固定模型 revision 為 `72ca29202673880ca9c67b1c02c107535be4472b`。新任務在 options 保存 `ocr_engine` 與 `ocr_device`，正式 measure 保存實際引擎與裝置。macOS 使用 MPS CTD 和明確指定的 ONNX CPU OCR，CUDA 可用官方 CUDA backend。mit48 正式推理調用已註釋，設定或執行 mit48 任務會回報停用原因。無引擎欄位的舊任務維持 mit48 身份，已完成的舊測量繼續可讀。偵測結果發布後由既有匹配流程明確套用。完整資產、裝置和授權見 [MODEL_GUIDE.md](MODEL_GUIDE.md)。
