@@ -127,6 +127,8 @@ worker 在輸出完整的正式 `measure.json`、逐頁量測、精簡單字框�
 
 OCR 匯出以項目目前已發布的偵測為來源，按頁名及 `source_block_index` 將 `measure_ocr.json` 的原文對上正式量測。新任務在清除 CTD 中間資料前，按原圖行框歸屬 CharSpot 逐字座標，沿識別順序重建框內換行，並保存可確認的行文。原始 `ocr_text` 留在偵測結果中供核對。CTD 判為一行且逐字座標與識別順序都清楚支持多行或多列時，匯出使用推導的換行和方向，直接復用已保存的逐字位置。`/export/ocr-lp` 以單一 OCR 群組、歸一化中心與逐框標籤輸出原文。`/export/ocr-meo` 產出相同框號，並附框、方向、字級及樣式。既有 Meo 匯出仍讀取已保存的編輯文字。
 
+「測試匯入 OCR」在瀏覽器記憶體中將 `/export/ocr-meo` 的 JSON 交給同項目的 `/imports`。沿用 Meo 的預覽、確認及修訂號檢查，確認後套用並保留 OCR 換行。
+
 
 對照模式順序為左側編輯圖、右側原圖與偵測框，兩側沿用各自的可見區座標與同一捲動／縮放。`characters.py` 從唯讀 `measure.debug.json`／`measure_ocr.json` 提取單字框；OCR 模式沿用來源的 accepted 字元及 accepted font-fit 條件，FS 優先估算值。worker 生成逐頁 `page-characters/`；舊任務首次讀取時一次建立全批精簡快取，後續僅讀本頁，封存匯入重建派生快取。原始 measure、偵測輸出、文字修訂不改寫。前端以一條 SVG path 畫每頁的單字框；rAF 合併 hover 命中測試，重疊時取最小框，只顯示一份 W／H／FS 提示。該層不接收指標事件，拖曳期間暫停 hover，保持文字編輯與區塊套用可用。
 

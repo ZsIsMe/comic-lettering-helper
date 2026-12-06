@@ -118,6 +118,9 @@ CTD 流程沿用 OpenCV Telea（radius 3、mask expansion 5），只保存任務
 網頁偵測停產 `neck` 指引 PNG 與僅供量測預覽的對齊 Mask NPZ，保留原有氣泡分割與字級計算。全批正式量測、精簡單字框及 overlay NPZ 完整驗證後才清除 `measure.debug.json` 與 `progressing/` 中間資料。OCR 對齊任務保留驗證過的 `measure_ocr.json`。結果成功存入項目且工作程序退出後回收 `input/` 副本，失敗任務保留。
 
 使用「OCR 對齊逐字計算」完成偵測後，可從「匯入與準備」下載 `項目名_OCR_LP.txt` 或 `項目名_OCR_Meo.json`。兩種格式都按原圖和 CTD 文字框編號保存識別原文，每框一條；Meo 同時保存位置、方向、字級和估算樣式。逐字位置可明確對上 CTD 行列時，兩種匯出都保留框內換行。CTD 判為一行、但已保存的逐字位置與閱讀順序清楚顯示多行或多列時，匯出會補判換行與方向。無法確認時沿用整框 OCR 原文。匯出直接讀取偵測結果。
+
+「測試匯入 OCR」可直接以目前項目的已保存 OCR 結果試排。確認視窗顯示頁數與文字數，確認後以 OCR 原文和排版資料替換對應頁面的文字框，保留 OCR 換行。取消後可繼續編輯現有文字。
+
 **部署狀態：預排版及邊緣塗白已合入本地 `codex/project-workbench`，尚未推送或部署 AutoDL，未建立 Tag 或鏡像；CTD／OCR 真實 CUDA 推理與共享顯存切換仍待目標 GPU 驗收。** 詳見 [實作計劃與範圍](docs/PRELAYOUT_IMPLEMENTATION_PLAN.md)、[本地驗證](docs/PRELAYOUT_LOCAL_VALIDATION.md)及 [部署準備](docs/DEPLOYMENT.md#預排版部署準備)。
 
 勾選「原圖對照」後，左側為預排版編輯圖，右側為原圖。勾選「偵測框」同時顯示文字區塊與單字框；滑鼠停在單字框上會顯示如 `W12H12FS22.0` 的提示，W／H 為原圖像素寬高，FS 優先使用估算字級。沿用原程式的 OCR／字級篩選結果；既有偵測資料可直接顯示，無須重新推理。

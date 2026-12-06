@@ -520,20 +520,31 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
     window.addEventListener('blur', end)
     return () => { window.removeEventListener('keydown', key); window.removeEventListener('keyup', end); window.removeEventListener('blur', end) }
   })
-  async function importFile(list: File[]) {
-    const kind = importKind.current
-    if (!list.length || !await controller.flush()) return
-    const fresh = await request<Project>(projectPath(project.id))
-    const form = new FormData(); form.append('kind', kind); form.append('expected_revision', String(fresh.revision)); list.forEach(file => form.append('files', file, file.name))
+  async function importFiles(source: 'ocr' | { kind: string; files: File[] }) {
+    if (source !== 'ocr' && !source.files.length) return
+    if (!await controller.flush()) return
+    const path = projectPath(project.id)
+    const fresh = await request<Project>(path)
+    const fromOcr = source === 'ocr'
+    const kind = fromOcr ? 'bt' : source.kind
+    const form = new FormData()
+    form.append('kind', kind)
+    form.append('expected_revision', String(fresh.revision))
+    if (fromOcr) {
+      const data = await request<unknown>(`${path}/export/ocr-meo`, { cache: 'no-store' })
+      form.append('files', new Blob([JSON.stringify(data)], { type: 'application/json' }), 'OCR_Meo.json')
+    } else {
+      source.files.forEach(file => form.append('files', file, file.name))
+    }
     if (kind === 'clean') {
       const result = await request<Project>(`${projectPath(project.id)}/imports`, { method: 'POST', body: form })
       await controller.reload(); setProject(result); return
     }
     const summary = await request<{ pages: number; items: number; groups: { name: string }[] }>(`${projectPath(project.id)}/imports`, { method: 'POST', body: form })
     let applyCtdBreaks = false
-    modal.confirm({ title: '確認匯入譯稿', okText: '匯入', cancelText: '取消', content: <><p>{summary.pages} 頁，共 {summary.items} 條文字。對應頁面會替換為本次譯稿。</p><p>來源已有的原文、概括與註釋會保留；同頁同編號文本缺少的附加資訊沿用既有內容。來源明確填寫的內容優先。</p><p>分組：{summary.groups.length ? summary.groups.map((group, index) => <span key={`${index}-${group.name}`}><GroupName name={group.name} index={index} />{index < summary.groups.length - 1 ? '、' : ''}</span>) : '無分組'}；所有分組均保留。</p>
-      <Checkbox onChange={event => { applyCtdBreaks = event.target.checked }}>是否匹配斷句</Checkbox>
-      <p className="pl-muted">預設保留原稿換行。勾選後採用與 CTD 原文行數相同的候選。兩種選擇都可在「調整斷句」比較各版本。</p>
+    modal.confirm({ title: fromOcr ? '確認測試匯入 OCR' : '確認匯入譯稿', okText: '匯入', cancelText: '取消', content: <><p>{summary.pages} 頁，共 {summary.items} 條文字。對應頁面的現有文字框會替換為{fromOcr ? '本次 OCR 原文' : '本次譯稿'}。</p><p>來源已有的原文、概括與註釋會保留；同頁同編號文本缺少的附加資訊沿用既有內容。來源明確填寫的內容優先。</p><p>分組：{summary.groups.length ? summary.groups.map((group, index) => <span key={`${index}-${group.name}`}><GroupName name={group.name} index={index} />{index < summary.groups.length - 1 ? '、' : ''}</span>) : '無分組'}；所有分組均保留。</p>
+      {!fromOcr && <><Checkbox onChange={event => { applyCtdBreaks = event.target.checked }}>是否匹配斷句</Checkbox>
+        <p className="pl-muted">預設保留原稿換行。勾選後採用與 CTD 原文行數相同的候選。兩種選擇都可在「調整斷句」比較各版本。</p></>}
     </>, onOk: () => execute(async () => {
       form.set('apply_ctd_breaks', String(applyCtdBreaks))
       form.set('apply', 'true'); const result = await request<Project>(`${projectPath(project.id)}/imports`, { method: 'POST', body: form })
@@ -643,6 +654,7 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
               <Button size="small" disabled={busy || questionExportPending || inlineQuestionPending || activeDetection(task)} onClick={() => { setMoreToolsOpen(false); exportProject('meo') }}>匯出 Meo.json</Button>
               <Button size="small" disabled={busy || activeDetection(task)} onClick={() => exportOcr('lp')}>匯出 OCR_LP.txt</Button>
               <Button size="small" disabled={busy || activeDetection(task)} onClick={() => exportOcr('meo')}>匯出 OCR_Meo.json</Button>
+              <Button size="small" disabled={busy || activeDetection(task)} onClick={() => { setMoreToolsOpen(false); void execute(() => importFiles('ocr')) }}>測試匯入 OCR</Button>
               <Button size="small" disabled={busy || questionExportPending || inlineQuestionPending || activeDetection(task)} onClick={() => { setMoreToolsOpen(false); exportProject('offline') }}>匯出離線編輯包</Button>
               <Button size="small" onClick={() => { setMoreToolsOpen(false); setDetectionToolsOpen(true) }}>偵測與字級</Button>
               <Button size="small" href="/downloads/LabelPlus_Ps_Script_ZS-1.8.0.zip" download="LabelPlus_Ps_Script_ZS-1.8.0.zip">配套PS腳本</Button>
@@ -653,7 +665,7 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
         </Space>
       </header>
       <div className="pl-tool-row pl-edit-tools"><span className="pl-tool-label">編輯</span><Space size={[6, 4]} wrap>
-        <input hidden ref={fileInput} type="file" onChange={e => { const list = files(e.target.files); e.target.value = ''; void execute(() => importFile(list)) }} />
+        <input hidden ref={fileInput} type="file" onChange={e => { const source = { kind: importKind.current, files: files(e.target.files) }; e.target.value = ''; void execute(() => importFiles(source)) }} />
         <Button size="small" disabled={!showText} onClick={() => add()}>新增文字</Button>
         <Button size="small" onClick={() => controller.undo(selection.page)}>撤銷</Button><Button size="small" onClick={() => controller.undo(selection.page, true)}>重做</Button>
         <Button size="small" disabled={busy || saving || activeDetection(task)} onClick={() => void execute(async () => {
