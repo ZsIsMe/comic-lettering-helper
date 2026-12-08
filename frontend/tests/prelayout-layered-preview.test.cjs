@@ -14,9 +14,16 @@ function load(file, overrides = {}) {
   new Function('require', 'module', 'exports', code)(name => overrides[name] ?? require(name), module, module.exports)
   return module.exports
 }
+function layered(overrides = {}) {
+  return load('layered-preview.ts', {
+    ...overrides,
+    react: overrides.react || { ...React, useRef: value => ({ current: value }), useLayoutEffect() {} },
+    './preview-cache': { retainPreviews: () => () => {}, ...overrides['./preview-cache'] },
+  })
+}
 const api = load('api.ts')
 const page = { id: 'p1', name: '1.jpg', sha256: 'source-v1', clean: 'detections/d1/output/inpainted/1.npz', width: 780, height: 1080 }
-const planning = load('layered-preview.ts', { './api': api, './preview-cache': {} })
+const planning = layered({ './api': api, './preview-cache': {} })
 
 test('layer URLs preserve source/overlay identities and bounded native-space regions', () => {
   assert.equal(api.layerUrl('pid', page, 'original'), '/api/prelayout/projects/pid/pages/p1/layers/original?v=source-v1')
@@ -50,7 +57,7 @@ test('normal pages reuse native layers while huge pages keep bounded base and vi
 
 function hookLayers(clean, response) {
   const calls = []
-  const hooks = load('layered-preview.ts', { './api': api, './preview-cache': { usePreview(key) {
+  const hooks = layered( { './api': api, './preview-cache': { usePreview(key) {
     calls.push(key)
     return response(key, calls.length)
   } } })
@@ -75,9 +82,9 @@ test('a clean scene becomes ready only after both current-generation layers deco
   assert.equal(original.calls[0], original.calls[1], 'original-only view shares one cache entry and never requests overlay')
 })
 
-function markup(layers) {
+function markup(layers, fallback) {
   const { LayeredImage } = load('LayeredImage.tsx', { './layered-preview': { useLayeredPreview: () => layers } })
-  return renderToStaticMarkup(React.createElement(LayeredImage, { project: 'pid', page, clean: true }))
+  return renderToStaticMarkup(React.createElement(LayeredImage, { project: 'pid', page, clean: true, fallback }))
 }
 test('layer rendering blocks incomplete scenes, exposes retry failures, and marks both ready images', () => {
   const layers = { ready: true, hasOverlay: true, source: { url: 'blob:source' }, overlay: { url: 'blob:overlay' } }
@@ -94,6 +101,153 @@ test('layer rendering blocks incomplete scenes, exposes retry failures, and mark
   assert.match(error, /overlay failed/)
   assert.match(error, /重試圖片/)
   assert(!error.includes('data-background-kind="clean"'))
+})
+
+test('preloaded source and repair stay visible together until the detailed pair is ready', () => {
+  const preview = { ready: true, hasOverlay: true, source: { url: 'blob:preview-source' }, overlay: { url: 'blob:preview-overlay' } }
+  const detailed = { ready: false, hasOverlay: true, source: { url: 'blob:detailed-source' }, overlay: { url: 'blob:detailed-overlay' } }
+  const loading = markup(detailed, preview)
+  assert.match(loading, /blob:preview-source/)
+  assert.match(loading, /blob:preview-overlay/)
+  assert.doesNotMatch(loading, /blob:detailed-source/)
+  assert.doesNotMatch(markup(detailed, { ...preview, ready: false }), /<img /)
+  const upgraded = markup({ ...detailed, ready: true }, preview)
+  assert.match(upgraded, /blob:detailed-overlay/)
+  assert.doesNotMatch(upgraded, /blob:preview-/)
+})
+
+function hookHarness() {
+  const slots = []
+  let cursor = 0, changed = false, pending = []
+  const effect = (callback, dependencies) => {
+    const index = cursor++, previous = slots[index]
+    if (previous && dependencies && dependencies.every((value, i) => Object.is(value, previous.dependencies?.[i]))) return
+    pending.push(() => { previous?.cleanup?.(); slots[index] = { dependencies, cleanup: callback() } })
+  }
+  return {
+    react: { ...React,
+      useRef(value) { const index = cursor++; return slots[index] ||= { current: value } },
+      useState(initial) {
+        const index = cursor++
+        slots[index] ||= { value: typeof initial === 'function' ? initial() : initial }
+        return [slots[index].value, next => {
+          const value = typeof next === 'function' ? next(slots[index].value) : next
+          if (!Object.is(value, slots[index].value)) { slots[index].value = value; changed = true }
+        }]
+      },
+      useLayoutEffect: effect, useEffect: effect,
+    },
+    render(callback) {
+      let value, attempts = 0
+      do {
+        assert(++attempts < 20, 'layout updates must settle before paint')
+        cursor = 0; changed = false
+        value = callback()
+        const effects = pending; pending = []
+        for (const run of effects) run()
+      } while (changed)
+      return value
+    },
+    unmount() { for (const slot of slots) slot?.cleanup?.(); slots.length = 0; pending = [] },
+  }
+}
+
+test('resolution upgrades and retries retain one leased scene until both replacement layers are ready', () => {
+  const harness = hookHarness(), leases = [], releases = []
+  let response = key => ready(key)
+  const hooks = layered({ react: harness.react, './api': api, './preview-cache': {
+    usePreview(key) { return response(key) },
+    retainPreviews(keys) { leases.push(keys); return () => releases.push(keys) },
+  } })
+  const render = (options, retry = 0, record = page, sources) => harness.render(() => hooks.useLayeredPreview('pid', record, true, options, false, retry, sources))
+  const low = render({ edge: 768 })
+  assert(low.ready)
+  render({ edge: 768 })
+  assert.equal(leases.length, 1, 'rerenders must not churn the scene lease')
+  response = key => key.includes('/overlay?') ? { url: '', error: '' } : ready(key)
+  const upgrading = render({ edge: 1536 })
+  assert(upgrading.ready && upgrading.pending)
+  assert.equal(upgrading.source.url, low.source.url)
+  assert.equal(upgrading.overlay.url, low.overlay.url)
+  assert.equal(releases.length, 0, 'the old source must remain leased while only its replacement source has decoded')
+  response = key => ready(key)
+  const high = render({ edge: 1536 })
+  assert(high.ready && !high.pending)
+  assert.notEqual(high.source.url, low.source.url)
+  assert.notEqual(high.overlay.url, low.overlay.url)
+  assert.equal(releases.length, 1)
+  response = () => ({ url: '', error: 'retry failed' })
+  const retry = render({ edge: 1536 }, 1)
+  assert(retry.ready && retry.pending)
+  assert.equal(retry.source.url, high.source.url)
+  assert.equal(retry.overlay.url, high.overlay.url)
+  assert.equal(retry.error, 'retry failed')
+  for (const record of [{ ...page, id: 'another-page' }, { ...page, sha256: 'source-v2' }, { ...page, clean: 'repair-v2' }]) {
+    response = key => ready(key)
+    render({ edge: 1536 })
+    response = () => ({ url: '', error: '' })
+    assert.equal(render({ edge: 1536 }, 0, record).ready, false, 'another page or revision cannot reuse a completed scene')
+    assert.equal(render({ edge: 1536 }).ready, false, 'returning to an unloaded page cannot revive an unleased scene')
+  }
+  response = key => ready(key)
+  render({ edge: 1536 })
+  response = () => ({ url: '', error: '' })
+  assert.equal(render({ edge: 1536, region: { x: 1, y: 1, width: 10, height: 10 } }).ready, false)
+  const local = { original: 'blob:local-source', overlay: 'blob:local-repair' }
+  for (const sources of [{ ...local, original: 'blob:local-source-v2' }, { ...local, overlay: 'blob:local-repair-v2' }]) {
+    response = key => ready(key)
+    render({ edge: 768 }, 0, page, local)
+    response = () => ({ url: '', error: '' })
+    assert.equal(render({ edge: 768 }, 0, page, sources).ready, false)
+  }
+  harness.unmount()
+  assert.equal(leases.length, releases.length)
+})
+
+test('decoded cache pairs paint on remount and stale failures clear when the requested key changes', async () => {
+  const globals = { fetch: global.fetch, Image: global.Image, location: global.location }
+  let fetched = 0, resolveNext
+  global.location = { search: '' }
+  global.Image = class { naturalWidth = 768; naturalHeight = 1024; decode() { return Promise.resolve() } }
+  global.fetch = async key => {
+    fetched++
+    if (key === 'fail') throw new Error('fetch failed')
+    if (key === 'pending') await new Promise(resolve => { resolveNext = resolve })
+    return { ok: true, blob: async () => new Blob(['preview']) }
+  }
+  const first = hookHarness(), second = hookHarness()
+  const cache = load('preview-cache.ts', { react: first.react, './local-preview': {} })
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  try {
+    first.render(() => [cache.usePreview('source'), cache.usePreview('overlay')])
+    await flush()
+    const primed = first.render(() => [cache.usePreview('source'), cache.usePreview('overlay')])
+    assert(primed.every(value => value.image && value.url))
+    const release = cache.retainPreviews(['source', 'overlay'])
+    first.unmount()
+    assert.equal(cache.cacheStats().active, 2)
+    const remounted = first.render(() => [cache.usePreview('source'), cache.usePreview('overlay')])
+    assert(remounted.every(value => value.image && value.url), 'layout effects must publish decoded cache entries before the remount paints')
+    assert.equal(fetched, 2)
+    first.unmount(); release()
+    assert.equal(cache.cacheStats().active, 0)
+    assert(cache.cacheStats().decodedBytes <= cache.cacheStats().budget)
+
+    const failedCache = load('preview-cache.ts', { react: second.react, './local-preview': {} })
+    second.render(() => failedCache.usePreview('fail'))
+    await flush()
+    assert.match(second.render(() => failedCache.usePreview('fail')).error, /fetch failed/)
+    const pending = second.render(() => failedCache.usePreview('pending'))
+    assert.equal(pending.error, '', 'a previous image failure cannot terminate the next request or retry')
+    resolveNext(); await flush()
+    assert(second.render(() => failedCache.usePreview('pending')).image)
+  } finally {
+    first.unmount(); second.unmount()
+    for (const [key, value] of Object.entries(globals)) {
+      if (value === undefined) delete global[key]
+      else global[key] = value
+    }
+  }
 })
 
 class Canvas {
@@ -178,7 +332,7 @@ test('local review reuses native layers and requests bounded native-coordinate c
 
 test('offline layer sources use only selected local files for clean and original views', () => {
   const calls = []
-  const hooks = load('layered-preview.ts', {
+  const hooks = layered( {
     './api': { layerUrl() { assert.fail('Offline images must not request server assets') } },
     './preview-cache': { usePreview(key, frozen, local) { calls.push(local); return ready(key) } },
   })
@@ -193,7 +347,7 @@ test('offline layer sources use only selected local files for clean and original
 
 test('large offline layers have bounded local previews and native-coordinate detail crops', () => {
   const calls = []
-  const hooks = load('layered-preview.ts', {
+  const hooks = layered( {
     './api': { layerUrl() { assert.fail('Offline images must not request server assets') } },
     './preview-cache': { usePreview(key, frozen, local) { calls.push({ key, local }); return ready(key) } },
   })

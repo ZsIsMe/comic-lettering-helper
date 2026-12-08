@@ -1,5 +1,6 @@
+import { useLayoutEffect, useRef } from 'react'
 import { layerUrl, type LayerOptions } from './api'
-import { usePreview } from './preview-cache'
+import { retainPreviews, usePreview } from './preview-cache'
 import type { Page } from './types'
 import type { VisibleRegion } from './geometry'
 
@@ -26,6 +27,10 @@ export function layerTiles(page: Pick<Page, 'width' | 'height'>, scale: number, 
 }
 
 export type LayerSources = { original: string; overlay?: string }
+type LayerPreview = {
+  source: ReturnType<typeof usePreview>; overlay: ReturnType<typeof usePreview>;
+  sourceUrl: string; overlayUrl: string; hasOverlay: boolean; key: string; ready: boolean; error: string;
+}
 
 export function useLayeredPreview(project: string, page: Page, clean: boolean, options: LayerOptions, frozen = false, retry = 0, sources?: LayerSources) {
   const hasOverlay = clean && !!page.clean
@@ -40,7 +45,21 @@ export function useLayeredPreview(project: string, page: Page, clean: boolean, o
   const sourceReady = source.key === sourceKey && !!source.image
   const overlayReady = overlay.key === overlayKey && !!overlay.image
   const sizesMatch = source.image?.naturalWidth === overlay.image?.naturalWidth && source.image?.naturalHeight === overlay.image?.naturalHeight
-  return { source, overlay, sourceUrl, overlayUrl, hasOverlay,
+  const requested: LayerPreview = { source, overlay, sourceUrl, overlayUrl, hasOverlay,
     key: `${sourceKey}|${overlayKey}`, ready: sourceReady && overlayReady && sizesMatch,
     error: source.error || (hasOverlay ? overlay.error : '') || (sourceReady && overlayReady && !sizesMatch ? '圖片圖層尺寸不一致。' : '') }
+  const identity = JSON.stringify([project, page.id, page.sha256, hasOverlay ? page.clean : null,
+    sources?.original, hasOverlay ? sources?.overlay : null, page.width, page.height, hasOverlay, options.region || null])
+  const completed = useRef<{ identity: string; layers: LayerPreview } | null>(null)
+  const displayed = requested.ready ? requested : completed.current?.identity === identity ? completed.current.layers : requested
+  useLayoutEffect(() => {
+    completed.current = displayed.ready ? { identity, layers: displayed } : null
+  })
+  useLayoutEffect(() => {
+    if (!displayed.ready) return
+    // Keep the complete scene leased until its replacement commits. The source
+    // and repair hooks may finish at different times during an upgrade/retry.
+    return retainPreviews([displayed.source.key!, displayed.overlay.key!])
+  }, [displayed.ready, displayed.source.key, displayed.overlay.key])
+  return { ...displayed, pending: !requested.ready, error: requested.error }
 }

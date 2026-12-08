@@ -1,8 +1,23 @@
 import { useState, type ReactNode } from 'react'
 import { Button, Input, InputNumber } from 'antd'
+import { ArrowDownOutlined, ArrowUpOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons'
 import type { Page } from './types'
 
 export type PageRange = [number, number]
+
+export function PageTurnButton({ pages, current, range, direction, onGo, vertical = false }: {
+  pages: Page[]; current: string; range: PageRange; direction: -1 | 1; onGo: (id: string, direction?: -1 | 1) => void; vertical?: boolean;
+}) {
+  const index = Math.max(0, pages.findIndex(page => page.id === current))
+  const number = direction < 0 ? Math.min(index, range[1]) : Math.max(index + 2, range[0])
+  const target = pages[number - 1]
+  const label = direction < 0 ? '上一頁' : '下一頁'
+  const PreviousIcon = vertical ? ArrowUpOutlined : LeftOutlined
+  const NextIcon = vertical ? ArrowDownOutlined : RightOutlined
+  return <Button size="small" aria-label={label} title={label}
+    icon={direction < 0 ? <PreviousIcon aria-hidden="true" /> : <NextIcon aria-hidden="true" />}
+    disabled={!target || number < range[0] || number > range[1]} onClick={() => target && onGo(target.id, vertical ? direction : undefined)} />
+}
 
 export function PageNavigation({ pages, current, range, onRange, onGo, reviewed, onReview, onFinishAndNext, busy, focus, onFocus, reviewControls = true, nextProjectAction }: {
   pages: Page[]; current: string; range: PageRange; onRange: (range: PageRange) => void; onGo: (id: string) => void;
@@ -19,15 +34,8 @@ export function PageNavigation({ pages, current, range, onRange, onGo, reviewed,
   const currentPage = pages[index]
   const currentReviewed = currentPage && reviewed(currentPage)
   const currentInRange = index + 1 >= range[0] && index + 1 <= range[1]
-  const previousNumber = index + 1 > range[1] ? range[1] : index
-  const nextNumber = index + 1 < range[0] ? range[0] : index + 2
   const visible = pages.map((page, pageIndex) => ({ page, number: pageIndex + 1 }))
     .filter(({ page, number }) => number >= range[0] && number <= range[1] && (!search || page.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()) || String(number).includes(search)))
-  const adjacent = (direction: -1 | 1) => {
-    const number = direction < 0 ? previousNumber : nextNumber
-    const target = pages[number - 1]
-    if (target && number >= range[0] && number <= range[1]) onGo(target.id)
-  }
   const changeStart = (value: number | null) => {
     if (value === null) return
     const start = Math.max(1, Math.min(pages.length, Math.round(value)))
@@ -45,9 +53,9 @@ export function PageNavigation({ pages, current, range, onRange, onGo, reviewed,
   }
   return <nav className="pl-page-navigation" aria-label="頁面導覽">
     <div className="pl-page-nav-main">
-      <div className="pl-page-nav-position"><Button size="small" aria-label="上一頁" disabled={previousNumber < range[0]} title="上一頁" onClick={() => adjacent(-1)}>‹</Button>
+      <div className="pl-page-nav-position"><PageTurnButton pages={pages} current={current} range={range} direction={-1} onGo={onGo} />
         <strong>{String(index + 1).padStart(2, '0')} / {pages.length}</strong>
-        <Button size="small" aria-label="下一頁" disabled={nextNumber > range[1]} title="下一頁" onClick={() => adjacent(1)}>›</Button>
+        <PageTurnButton pages={pages} current={current} range={range} direction={1} onGo={onGo} />
         <span className="pl-page-nav-name" title={currentPage?.name}>{currentPage?.name}</span>
         {nextProjectAction}
       </div>

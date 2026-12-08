@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
-import { DownOutlined, MoonOutlined, SunOutlined, UpOutlined } from '@ant-design/icons'
+import { DownOutlined, MoonOutlined, SunOutlined, UnorderedListOutlined, UpOutlined } from '@ant-design/icons'
 import { Alert, Button, Checkbox, ConfigProvider, Dropdown, Empty, Input, InputNumber, Modal, Popover, Select, Space, Spin, Tag, Tooltip, message, theme } from 'antd'
 import { base, body, files, projectPath, request } from './api'
 import { type Availability, type Detection, type Item, type Project, activeDetection, uid } from './types'
@@ -12,6 +12,7 @@ import { useFrameClipboard } from './use-frame-clipboard'
 import { ShortcutHelp } from './ShortcutHelp'
 import { GroupName } from './GroupName'
 import { PageNavigation, type PageRange } from './PageNavigation'
+import { FloatingPageNavigation } from './FloatingPageNavigation'
 import { usePrelayoutAgent } from './usePrelayoutAgent'
 import { TextReplacementModal } from './TextReplacementModal'
 import { QuestionRecordsModal } from './QuestionRecordsModal'
@@ -167,10 +168,12 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
   const [view] = useState(() => loadViewPreferences(initial.id))
   const [focus, setFocus] = useState(view.focus)
   const [showTopControls, setShowTopControls] = useState(view.showTopControls)
+  const [fitHeight, setFitHeight] = useState(false)
   const [current, setCurrent] = useState(initial.pages[0].id), [zoom, setZoom] = useState(view.zoom), [compare, setCompare] = useState(view.compare), [clean, setClean] = useState(view.clean), [difference, setDifference] = useState(view.difference), [showText, setShowText] = useState(view.showText), [showMeasure, setShowMeasure] = useState(view.showMeasure)
+  const changeZoom = useCallback((value: number) => { setFitHeight(false); setZoom(value) }, [])
   const [differenceColor, setDifferenceColor] = useState(view.differenceColor), [differenceOpacity, setDifferenceOpacity] = useState(view.differenceOpacity)
   const [backgroundOpacity, setBackgroundOpacity] = useState(view.backgroundOpacity)
-  const [jump, setJump] = useState<{ id: string; version: number; x?: number; y?: number } | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false)
+  const [jump, setJump] = useState<{ id: string; version: number; x?: number; y?: number; direction?: -1 | 1 } | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const [pendingOnly, setPendingOnly] = useState(false)
   const [availability, setAvailability] = useState<Availability | null>(null), [task, setTask] = useState<Detection | null>(null)
   const [detectOpen, setDetectOpen] = useState(promptDetection)
@@ -389,7 +392,7 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
   }
   const select = useCallback((value: Selection) => { setLineBreakPreview(null); setSelection(value) }, [])
   const currentPage = useCallback((id: string) => { setCurrent(id); setSelection(value => value.ids.length ? value : { page: id, ids: [] }) }, [])
-  function go(id: string) { setJump({ id, version: Date.now() }); setCurrent(id); setSelection(value => value.ids.length ? value : { page: id, ids: [] }) }
+  function go(id: string, direction?: -1 | 1) { setJump({ id, version: Date.now(), direction }); setCurrent(id); setSelection(value => value.ids.length ? value : { page: id, ids: [] }) }
   const isReviewed = (page: Project['pages'][number]) => {
     const loaded = controller.pages.get(page.id)
     if (loaded?.dirty) return false
@@ -584,8 +587,11 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
     patch({ x: center[0], y: center[1], xyxy_pixel: box, 'font-size': size, orientation: measure.orientation === 'horizontal' ? 'horizontal' : 'vertical', ...measureStyle(measure) })
   }, [controller, first, patch, selection, notices])
   const agent = usePrelayoutAgent({ controller, project, current, busy, fontReady, interacting, range, compare, difference, showText, differenceColor, differenceOpacity, zoom, focus, clean,
-    go, setCompare, setClean, setDifference, setShowText, setDifferenceColor, setDifferenceOpacity, setZoom, setFocus, refreshProject: async () => setProject(await request<Project>(projectPath(project.id))) })
+    go, setCompare, setClean, setDifference, setShowText, setDifferenceColor, setDifferenceOpacity, setZoom: changeZoom, setFocus, refreshProject: async () => setProject(await request<Project>(projectPath(project.id))) })
   const selectionPageLabel = `第 ${Math.max(1, project.pages.findIndex(page => page.id === selection.page) + 1)} 頁`
+  const nextProjectAction = nextProject && <Button size="small" className="pl-next-project" title={`下一篇：${nextProject.name}`}
+    disabled={busy || questionExportPending || inlineQuestionPending} loading={leaving}
+    onClick={() => void leaveWorkspace(() => onOpenNext(nextProject))}><span>下一篇：{nextProject.name}</span></Button>
   return <main className={`pl-shell pl-workspace pl-compact-workspace ${showService ? 'pl-show-service' : ''} ${focus ? 'pl-focus-mode' : ''} ${showTopControls ? '' : 'pl-top-controls-hidden'}`}>{modalContext}{noticesContext}{agent.review}
     <TextReplacementModal open={replacementOpen} project={project} controller={controller} onClose={() => setReplacementOpen(false)}
       onBusyChange={setBusy} onProject={setProject} onReviewPage={go} />
@@ -699,7 +705,7 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
       </Space></div>
       <div className="pl-tool-row pl-display-tools"><span className="pl-tool-label">顯示</span><Space size={[8, 4]} wrap>
         {themeToggle}
-        <Select size="small" aria-label="縮放" title="相對適合寬度的縮放比例" value={zoom} onChange={setZoom} options={[...new Set([.5, .75, 1, 1.5, 2, 3, zoom])].sort((a, b) => a - b).map(value => ({ value, label: value === 1 ? '適合寬度' : `${Math.round(value * 100)}%` }))} />
+        <Select size="small" aria-label="縮放" title="相對適合寬度的縮放比例" value={fitHeight ? undefined : zoom} placeholder="適合螢幕高度" onChange={changeZoom} options={[...new Set([.5, .75, 1, 1.5, 2, 3, zoom])].sort((a, b) => a - b).map(value => ({ value, label: value === 1 ? '適合寬度' : `${Math.round(value * 100)}%` }))} />
         <Checkbox checked={compare} onChange={e => setCompare(e.target.checked)}>原圖對照</Checkbox><Checkbox checked={clean} onChange={e => setClean(e.target.checked)}>去字底圖</Checkbox><Checkbox checked={showText} onChange={e => setShowText(e.target.checked)}>顯示譯文</Checkbox>
         <label className="pl-opacity-slider" title="同時調整編輯底圖與對照原圖的顯示濃度">
           底圖透明度<input type="range" min="0" max="100" step="1" value={Math.round(backgroundOpacity * 100)} onChange={event => setBackgroundOpacity(Number(event.target.value) / 100)} />
@@ -713,13 +719,11 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
       </Space></div>
       <PageNavigation pages={project.pages} current={current} range={range} onRange={setRange} onGo={go} reviewed={isReviewed}
         onReview={reviewed => void execute(() => setReviewed(reviewed))} onFinishAndNext={() => void execute(finishAndNext)} busy={busy || saving} focus={focus} onFocus={setFocus}
-        nextProjectAction={nextProject && <Button size="small" className="pl-next-project" title={`下一篇：${nextProject.name}`}
-          disabled={busy || questionExportPending || inlineQuestionPending} loading={leaving}
-          onClick={() => void leaveWorkspace(() => onOpenNext(nextProject))}><span>下一篇：{nextProject.name}</span></Button>} />
+        nextProjectAction={nextProjectAction} />
     </div>
     {(error || errors.length > 0) && <Alert type="error" message={error || errors[0]} closable onClose={() => setError('')} />}
     <div className="pl-layout" inert={leaving} style={{ '--pl-background-opacity': backgroundOpacity } as CSSProperties}>
-      <ContinuousPages project={project} controller={controller} selection={selection} textPreview={activeLineBreakPreview} onSelect={select} onAdjust={adjust} zoom={zoom} onZoom={setZoom} compare={compare} clean={clean} difference={difference} differenceColor={differenceColor} differenceOpacity={differenceOpacity} showText={showText} showMeasure={showMeasure} jump={jump} onCurrent={currentPage} onMeasure={onMeasure} onPointer={pointerChanged} onFontWheel={fontWheel} onInteractionChange={interactionChanged} />
+      <ContinuousPages project={project} controller={controller} selection={selection} textPreview={activeLineBreakPreview} onSelect={select} onAdjust={adjust} zoom={zoom} onZoom={changeZoom} fitHeight={fitHeight} onFitHeightChange={setFitHeight} showFitHeightControl={!showTopControls} currentPage={current} compare={compare} clean={clean} difference={difference} differenceColor={differenceColor} differenceOpacity={differenceOpacity} showText={showText} showMeasure={showMeasure} jump={jump} onCurrent={currentPage} onMeasure={onMeasure} onPointer={pointerChanged} onFontWheel={fontWheel} onInteractionChange={interactionChanged} />
       <aside className="pl-inspector" aria-label="文字編輯">
         <div className="pl-inspector-title"><h2>文字編輯</h2><Tooltip title="雙擊頁面文字可原位編輯；Mac 也可用 ⌘＋單擊，並支援直排。Enter 換行；⌘／Ctrl＋Enter 完成；Esc 保存並結束編輯。"><button type="button" className="pl-help" aria-label="文字編輯說明">?</button></Tooltip></div>{state?.conflict && <Space wrap><Button onClick={() => void execute(() => controller.resolve(selection.page, true))}>保留我的草稿</Button><Button onClick={() => void execute(() => controller.resolve(selection.page, false))}>載入伺服器版</Button></Space>}
         {allSelected.length > 0 && <div className="pl-selection-summary"><span>已選 {selectedPageCount} 頁 · {allSelected.length} 框</span><Button size="small" onClick={() => setSelection({ page: current, ids: [] })}>清除</Button>{crossPage && <small>樣式與分組套用全部；文字、位置、拖曳、複製及刪除僅作用於{selectionPageLabel}所選框。</small>}</div>}
@@ -743,6 +747,11 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
         }} />
       </aside>
     </div>
+    {!showTopControls && <FloatingPageNavigation pages={project.pages} current={current} range={range} onGo={go}>
+      <Button icon={<UnorderedListOutlined />} aria-label="返回項目列表" title="返回項目列表"
+        disabled={busy} onClick={() => void leaveWorkspace(onExit)} />
+      {nextProjectAction}
+    </FloatingPageNavigation>}
     <Button className="pl-top-controls-toggle" icon={showTopControls ? <UpOutlined aria-hidden="true" /> : <DownOutlined aria-hidden="true" />}
       aria-controls="pl-top-controls" aria-expanded={showTopControls} onClick={() => {
         setToolsMenu(null)

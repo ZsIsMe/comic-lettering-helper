@@ -4,6 +4,7 @@ import { EditorState } from './editor-state'
 import { loadOfflineProject, type OfflineProject } from './offline-data'
 import { ContinuousPages } from './ContinuousPages'
 import { PageNavigation, type PageRange } from './PageNavigation'
+import { FloatingPageNavigation } from './FloatingPageNavigation'
 import { LocalFontPicker } from './LocalFontPicker'
 import { loadLocalFont } from './local-fonts'
 import { groupFontChanges } from './group-fonts'
@@ -146,8 +147,10 @@ function OfflineEditor({ session, fileHandle, setFileHandle, onDirty, busy, erro
   const [current, setCurrent] = useState(session.pages[0].id)
   const [selection, setSelection] = useState<Selection>({ page: current, ids: [] })
   const [range, setRange] = useState<PageRange>([1, session.pages.length])
-  const [jump, setJump] = useState<{ id: string; version: number; x?: number; y?: number } | null>(null)
+  const [jump, setJump] = useState<{ id: string; version: number; x?: number; y?: number; direction?: -1 | 1 } | null>(null)
   const [view, setView] = useState(() => loadViewPreferences('offline'))
+  const [fitHeight, setFitHeight] = useState(false)
+  const changeZoom = (zoom: number) => { setFitHeight(false); setView(value => ({ ...value, zoom })) }
   const [helpOpen, setHelpOpen] = useState(false), [interacting, setInteracting] = useState(false)
   const [textPreview, setTextPreview] = useState<LineBreakPreview | null>(null)
   const pointer = useRef<PagePointer | null>(null)
@@ -173,7 +176,7 @@ function OfflineEditor({ session, fileHandle, setFileHandle, onDirty, busy, erro
   }, [controller])
   useEffect(() => { saveViewPreferences(view) }, [view])
   const select = (next: Selection) => { controller.finishTextDraft(); setSelection(next); setTextPreview(null) }
-  const go = (id: string) => { controller.finishTextDraft(); setCurrent(id); setSelection({ page: id, ids: [] }); setTextPreview(null); setJump({ id, version: performance.now() }) }
+  const go = (id: string, direction?: -1 | 1) => { controller.finishTextDraft(); setCurrent(id); setSelection({ page: id, ids: [] }); setTextPreview(null); setJump({ id, version: performance.now(), direction }) }
   const imageSources = useCallback((page: Page) => ({ original: session.imageUrl(page.id, 'original')!, overlay: session.imageUrl(page.id, 'overlay') || session.imageUrl(page.id, 'clean') }), [session])
   const mixed = (key: keyof Item) => allSelected.some(item => item[key] !== allSelected[0]?.[key])
   const patch = (value: Partial<Item>, allPages = true) => {
@@ -316,7 +319,7 @@ function OfflineEditor({ session, fileHandle, setFileHandle, onDirty, busy, erro
       </Space></div>
       <div className="pl-tool-row pl-display-tools"><span className="pl-tool-label">顯示</span><Space size={[8, 4]} wrap>
         <Button size="small" aria-label="切換深淺主題" onClick={onTheme}>{theme === 'dark' ? '淺色' : '深色'}</Button>
-        <Select size="small" aria-label="縮放" value={view.zoom} onChange={zoom => setView(value => ({ ...value, zoom }))} options={[...new Set([.5, .75, 1, 1.5, 2, 3, view.zoom])].sort((a, b) => a - b).map(value => ({ value, label: value === 1 ? '適合寬度' : `${Math.round(value * 100)}%` }))} />
+        <Select size="small" aria-label="縮放" value={fitHeight ? undefined : view.zoom} placeholder="適合螢幕高度" onChange={changeZoom} options={[...new Set([.5, .75, 1, 1.5, 2, 3, view.zoom])].sort((a, b) => a - b).map(value => ({ value, label: value === 1 ? '適合寬度' : `${Math.round(value * 100)}%` }))} />
         <Checkbox checked={view.compare} onChange={e => setView(value => ({ ...value, compare: e.target.checked }))}>原圖對照</Checkbox><Checkbox checked={view.clean} disabled={!hasClean} onChange={e => setView(value => ({ ...value, clean: e.target.checked }))}>去字底圖</Checkbox><Checkbox checked={view.showText} onChange={e => setView(value => ({ ...value, showText: e.target.checked }))}>顯示譯文</Checkbox>
         <label className="pl-opacity-slider">底圖透明度<input aria-label="底圖透明度" type="range" min="0" max="100" value={Math.round(view.backgroundOpacity * 100)} onChange={e => setView(value => ({ ...value, backgroundOpacity: Number(e.target.value) / 100 }))} /><output>{Math.round(view.backgroundOpacity * 100)}%</output></label>
         {hasMeasurements && <Checkbox checked={view.showMeasure} onChange={e => setView(value => ({ ...value, showMeasure: e.target.checked }))}>偵測框</Checkbox>}<Checkbox checked={view.difference} disabled={!hasClean} onChange={e => setView(value => ({ ...value, difference: e.target.checked }))}>差異高亮（H）</Checkbox>
@@ -326,7 +329,7 @@ function OfflineEditor({ session, fileHandle, setFileHandle, onDirty, busy, erro
     </div>
     {error && <Alert type="error" message={error} closable onClose={() => onError('')} />}
     <div className="pl-layout" style={{ '--pl-background-opacity': view.backgroundOpacity } as CSSProperties}>
-      <ContinuousPages project={project} controller={controller} selection={selection} textPreview={textPreview} onSelect={select} onAdjust={adjust} zoom={view.zoom} onZoom={zoom => setView(value => ({ ...value, zoom }))} compare={view.compare} clean={view.clean} difference={view.difference} differenceColor={view.differenceColor} differenceOpacity={view.differenceOpacity} showText={view.showText} showMeasure={view.showMeasure && hasMeasurements} jump={jump}
+      <ContinuousPages project={project} controller={controller} selection={selection} textPreview={textPreview} onSelect={select} onAdjust={adjust} zoom={view.zoom} onZoom={changeZoom} fitHeight={fitHeight} onFitHeightChange={setFitHeight} showFitHeightControl={!view.showTopControls} currentPage={current} compare={view.compare} clean={view.clean} difference={view.difference} differenceColor={view.differenceColor} differenceOpacity={view.differenceOpacity} showText={view.showText} showMeasure={view.showMeasure && hasMeasurements} jump={jump}
         imageSources={imageSources} onCurrent={id => { setCurrent(id); setSelection(value => value.ids.length ? value : { page: id, ids: [] }) }} onMeasure={() => {}} onPointer={value => { pointer.current = value }} onFontWheel={event => !!pointer.current && adjust({ kind: 'font', delta: event.deltaY < 0 ? 2 : -2 })} onInteractionChange={setInteracting} />
       <aside className="pl-inspector" aria-label="文字編輯"><div className="pl-inspector-title"><h2>文字編輯</h2></div>
         {!!allSelected.length && <p className="pl-muted">已選 {Object.keys(selectionPages(selection)).length} 頁 · {allSelected.length} 框</p>}
@@ -343,6 +346,7 @@ function OfflineEditor({ session, fileHandle, setFileHandle, onDirty, busy, erro
       </aside>
       <aside className="pl-inspector pl-question-inspector" aria-label="疑問記錄"><OfflineQuestions session={session} controller={controller} selection={selection} onChange={markDirty} onDraftChange={setQuestionDraft} onNavigate={navigate} /></aside>
     </div>
+    {!view.showTopControls && <FloatingPageNavigation pages={session.pages} current={current} range={range} onGo={go} />}
     <Button className="pl-top-controls-toggle" aria-controls="pl-offline-top-controls" aria-expanded={view.showTopControls} onClick={() => setView(value => ({ ...value, focus: false, showTopControls: !value.showTopControls }))}>{view.showTopControls ? '收起工具列' : '顯示工具列'}</Button>
     <Modal title="快捷鍵與滑鼠操作" open={helpOpen} onCancel={() => setHelpOpen(false)} footer={null} width={800}><ShortcutHelp collapsible={false} /></Modal>
   </div>

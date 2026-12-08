@@ -1,0 +1,51 @@
+.pl-floating-page-navigation {
+  position: fixed;
+  inset-inline-start: max(12px, env(safe-area-inset-left));
+  inset-block-end: max(12px, env(safe-area-inset-bottom));
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pl-floating-page-navigation .ant-btn.ant-btn-icon-only {
+  width: 60px;
+  min-width: 60px;
+  height: 60px;
+  font-size: 30px;
+  box-shadow: 0 2px 8px #0003;
+  touch-action: manipulation;
+  transition: transform 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.pl-floating-page-navigation .ant-btn:not(:disabled):active {
+  transform: scale(.92);
+  background: var(--pl-ui-selected, #eadfd0);
+  box-shadow: 0 1px 3px #0003;
+}
+
+.pl-floating-next-project {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: fixed;
+  inset-inline-start: max(12px, env(safe-area-inset-left));
+  inset-block-start: max(12px, env(safe-area-inset-top));
+  max-width: calc(100vw - 160px);
+  z-index: 20;
+}
+
+.pl-floating-next-project .ant-btn {
+  max-width: 100%;
+  min-height: 44px;
+  box-shadow: 0 2px 8px #0003;
+}
+
+.pl-floating-next-project .ant-btn-icon-only {
+  flex: 0 0 44px;
+  font-size: 20px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pl-floating-page-navigation .ant-btn { transition: none; }
+}

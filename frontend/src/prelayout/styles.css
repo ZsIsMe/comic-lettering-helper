@@ -250,3 +250,12 @@
 .pl-theme[data-theme="dark"] .pl-text-backdrop {
   background-color: rgb(161 169 181 / calc(1 - var(--pl-background-opacity, 1)));
 }
+
+/* Let iPad Safari receive document scroll gestures while retaining horizontal zoom/pan. */
+.pl-workspace:has(.pl-viewport--document){height:auto;min-height:100dvh;overflow:visible;overflow-anchor:none;--pl-document-service-height:0px}
+.pl-workspace:has(.pl-viewport--document) .pl-layout{flex:none;align-items:start}
+.pl-viewport--document{min-width:0;overflow:auto;overscroll-behavior:auto}
+.pl-workspace:has(.pl-viewport--document) .pl-inspector{position:sticky;top:var(--pl-document-top-inset,0px);align-self:start;max-height:calc(100dvh - var(--pl-document-top-inset,0px))}
+.pl-workspace.pl-show-service:not(.pl-focus-mode):not(.pl-top-controls-hidden):has(.pl-viewport--document){--pl-document-service-height:var(--app-statusbar-height,36px)}
+.pl-workspace:has(.pl-viewport--document) .pl-top-controls{position:sticky;top:var(--pl-document-service-height);z-index:15;background:var(--pl-ui-panel,#fcfaf6)}
+:root:has(.pl-viewport--document) .app-statusbar{position:sticky;top:0;z-index:16;background:#fcfaf6}

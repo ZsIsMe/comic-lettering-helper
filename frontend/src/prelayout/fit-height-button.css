@@ -1,0 +1,14 @@
+.pl-fit-height-button.ant-btn {
+  position: fixed;
+  inset-inline-end: max(12px, env(safe-area-inset-right));
+  inset-block-start: max(12px, env(safe-area-inset-top));
+  z-index: 20;
+  height: 44px;
+  box-shadow: 0 2px 8px #0003;
+}
+
+.pl-viewport--fit-height .pl-page-caption {
+  position: absolute;
+  top: calc(100% - 40px);
+  inset-inline-start: 0;
+}

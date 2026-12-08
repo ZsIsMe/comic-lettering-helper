@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { localPreviewBlob, type LocalPreview } from './local-preview'
 type Entry = { refs: number; size: number; used: number; url: string; image?: HTMLImageElement; abort: AbortController; ready: boolean; promise: Promise<string> }
 const entries = new Map<string, Entry>()
@@ -48,22 +48,31 @@ function release(key: string, entry: Entry) {
   if (!entry.refs && !entry.ready) dispose(key, entry)
   trim()
 }
+export function retainPreviews(keys: string[]) {
+  const retained = keys.map(key => ({ key, entry: entries.get(key) }))
+  if (retained.some(({ entry }) => !entry?.ready)) return () => {}
+  for (const { entry } of retained) { entry!.refs += 1; entry!.used = performance.now() }
+  return () => { for (const { key, entry } of retained) release(key, entry!) }
+}
 export function usePreview(key: string, frozen = false, local?: LocalPreview) {
-  const [value, setValue] = useState<{ key?: string; url: string; error: string; image?: HTMLImageElement }>({ url: '', error: '' })
+  const [value, setValue] = useState<{ key?: string; url: string; error: string; errorKey?: string; image?: HTMLImageElement }>({ url: '', error: '' })
   const displayed = useRef<{ key: string; entry: Entry } | null>(null)
   // Source and geometry are encoded in key; keep the corresponding loader current.
   const localSource = useRef(local); localSource.current = local
-  useEffect(() => {
+  useLayoutEffect(() => {
     let live = true
     const entry = acquire(key, localSource.current)
-    entry.promise.then(url => {
+    const show = (url: string) => {
       if (!live || (frozen && displayed.current && displayed.current.entry !== entry)) return
       const old = displayed.current
       displayed.current = { key, entry }
       setValue({ key, url, error: '', image: entry.image })
       if (old) release(old.key, old.entry)
-    }).catch(error => {
-      if (live) setValue(previous => ({ ...previous, error: (error as Error).message }))
+    }
+    // Cached images must reach the DOM before the first paint after a remount.
+    if (entry.ready) show(entry.url)
+    else entry.promise.then(show).catch(error => {
+      if (live) setValue(previous => ({ ...previous, errorKey: key, error: (error as Error).message }))
     })
     return () => {
       live = false
@@ -74,7 +83,7 @@ export function usePreview(key: string, frozen = false, local?: LocalPreview) {
     if (displayed.current) release(displayed.current.key, displayed.current.entry)
     displayed.current = null
   }, [])
-  return value
+  return value.error && value.errorKey !== key ? { ...value, error: '' } : value
 }
 export function cacheStats() {
   return { entries: entries.size, active: [...entries.values()].filter(entry => entry.refs > 0).length,
