@@ -200,7 +200,7 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
   const [groupFontLoading, setGroupFontLoading] = useState<Record<string, boolean>>({})
   const [groupFonts, setGroupFonts] = useState<Record<string, string | null>>({})
   const [groupRevision, setGroupRevision] = useState<number | null>(null), [groupError, setGroupError] = useState('')
-  const [bubbleCentroid, setBubbleCentroid] = useState(false)
+  const [bubbleCentroid, setBubbleCentroid] = useState(true)
   const [method, setMethod] = useState('ocr_aligned'), [fontBase, setFontBase] = useState(24), [fontStep, setFontStep] = useState(2)
   const [clipboard, setClipboard] = useState<Item[]>([]), [memory, setMemory] = useState<Item | null>(null)
   const [fontReady, setFontReady] = useState(false)
