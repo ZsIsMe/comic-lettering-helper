@@ -222,6 +222,83 @@ class PrelayoutStore:
             self.write(project)
             return project
 
+    def replace_group_template(self, pid, expected_revision, groups, mapping):
+        """Replace defaults and remap references without changing individual text styles."""
+        if type(expected_revision) is not int or expected_revision < 0:
+            raise ValueError('預期項目修訂無效')
+        if not isinstance(groups, list) or len(groups) > 1000:
+            raise ValueError('分組格式錯誤或超過 1,000 組')
+        normalized, seen = [], set()
+        for value in groups:
+            if not isinstance(value, dict) or set(value) - {'name', 'font', 'color', 'font_file'}:
+                raise ValueError('分組設定欄位無效')
+            group = {}
+            for key, limit in (('name', 80), ('font', 512), ('font_file', 255)):
+                if key != 'name' and key not in value:
+                    continue
+                field = value.get(key)
+                if (not isinstance(field, str) or not field.strip() or len(field) > limit
+                        or re.search(r'[\x00-\x1f\x7f-\x9f]', field)):
+                    raise ValueError('分組名稱、字體或檔名無效')
+                group[key] = field.strip()
+            if group['name'].casefold() in seen:
+                raise ValueError('分組名稱重複')
+            seen.add(group['name'].casefold())
+            if 'font_file' in group:
+                filename(group['font_file'])
+                if group['font_file'] in {'.', '..'}:
+                    raise ValueError('字體檔名無效')
+            if 'color' in value:
+                color = value['color']
+                if not isinstance(color, str) or not re.fullmatch(r'#?[0-9a-fA-F]{6}', color):
+                    raise ValueError('分組顏色須為六位十六進位值')
+                group['color'] = color.removeprefix('#').upper()
+            normalized.append(group)
+        if not isinstance(mapping, dict):
+            raise ValueError('分組對應格式錯誤')
+        with self.lock(pid):
+            project = self.read(pid)
+            if project['revision'] != expected_revision:
+                raise Conflict('項目已有更新，請重新載入分組')
+            existing = project.get('template', {}).get('groupList', [])
+            indices = {}
+            for source, target in mapping.items():
+                if (not isinstance(source, str) or not re.fullmatch(r'0|[1-9][0-9]{0,3}', source)
+                        or int(source) >= len(existing) or type(target) is not int
+                        or not 0 <= target < len(normalized)):
+                    raise ValueError('分組對應索引無效')
+                indices[int(source)] = target
+            root, pending = self.directory(pid), []
+            # Validate all references before writing any immutable page files.
+            for page in project['pages']:
+                state = read_json((root / page['state']).read_bytes())
+                changed = False
+                for item in state['items']:
+                    source = item.get('groupId')
+                    if source is None or (type(source) is int and source == -1):
+                        continue
+                    if type(source) is not int or source not in indices:
+                        raise ValueError('使用中的分組缺少有效對應')
+                    target = indices[source]
+                    if target != source:
+                        item['groupId'] = target
+                        changed = True
+                if changed:
+                    pending.append((page, state))
+            for page, state in pending:
+                previous_revision = page['revision']
+                revision = previous_revision + 1
+                relative = f'pages/{page["id"]}/{revision}-{identifier()}.json'
+                state['revision'] = revision
+                atomic_json(root / relative, state)
+                page.update(revision=revision, state=relative)
+                if page.get('reviewed_revision') == previous_revision:
+                    page['reviewed_revision'] = revision
+            project.setdefault('template', {})['groupList'] = normalized
+            project['revision'] += 1
+            self.write(project)
+            return project
+
     def question_records(self, pid):
         with self.lock(pid):
             project = self.read(pid)

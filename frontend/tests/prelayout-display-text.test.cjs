@@ -98,3 +98,21 @@ test('DOM measurement uses upright quote spans without converting quotes or inse
   setDisplayText(horizontal, '“甲”ABC', 'horizontal')
   assert.equal(horizontal.textContent, '“甲”ABC')
 })
+
+test('isolate complete full-width JOJOHOT commands after Han text without changing source offsets', () => {
+  const { displayRuns, symbolCommands, setDisplayText } = modules({
+    createElement: () => ({ style: {} }), createTextNode: textContent => ({ textContent }),
+  })('display-runs')
+  const commands = ['＼ｍ１','＼ｍ２','＼ｈ１','＼ｈ２','＼ｚ','＼ｚｚ','＼ｘ','＼ｘｘ','＼ｃ','＼ｃｃ']
+  const text = '“先生”' + commands.join('') + '啊…\n＼ｍ\\m1＼ｈ３＼ｍ\n１'
+  assert.deepEqual(symbolCommands(text), commands)
+  for (const orientation of ['vertical','horizontal']) {
+    const runs = displayRuns(text, orientation)
+    assert.deepEqual(runs.filter(r => r.symbol).map(r => r.text), commands)
+    assert.equal(runs.map(r => r.text).join(''), text)
+    const node = { children: [], appendChild(child) { this.children.push(child) } }
+    setDisplayText(node, text, orientation)
+    assert.deepEqual(node.children.filter(c => c.style?.display === 'inline-block').map(c => c.textContent), commands)
+    assert.equal(node.children.map(c => c.textContent).join(''), text)
+  }
+})

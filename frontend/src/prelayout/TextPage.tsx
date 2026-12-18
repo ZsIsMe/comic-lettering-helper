@@ -9,7 +9,7 @@ import { adjustedItems, isBlack, type TextAdjustment } from './shortcuts'
 import { CharacterOverlay, type CharacterOverlayHandle } from './CharacterOverlay'
 import { InlineTextEditor } from './InlineTextEditor'
 import { fontLabel, quickControlLabel, textInfoLabel, type QuickControlKind } from './text-control-labels'
-import { GroupName } from './GroupName'
+import { useGroupColor } from './group-context'
 import { DifferenceOverlay } from './DifferenceOverlay'
 import type { LayerSources } from './layered-preview'
 import { DisplayText } from './DisplayText'
@@ -198,7 +198,7 @@ export const TextPage = memo(function TextPage({ project, page, scale, edge, cle
           if (editing?.id !== item._id) down(event, item)
         }} onPointerMove={move} onPointerUp={event => end(event)} onPointerCancel={event => end(event, true)} onDoubleClick={event => { beginInlineEdit(event, item) }}>
         {editing?.id === item._id ? <InlineTextEditor key={item._id} item={item} page={page.id} controller={controller} point={editing} pageWidth={page.width} scale={scale} onSplit={ids => onSelect({ page: page.id, ids: [ids.at(-1)!] })} onFinish={() => setEditing(current => current?.id === item._id ? null : current)} /> : <DisplayText text={preview?.id === item._id ? preview.text : item.text} orientation={item.orientation} />}
-        <span className="pl-font-label pl-current-font" aria-label={`分組與字號 ${textInfoLabel(item, groupNames)}`} title={textInfoLabel(item, groupNames)} style={{ fontSize: 11 / scale, padding: `${2 / scale}px ${4 / scale}px`, bottom: -19 / scale, transform: `rotate(${item.rotation}deg)`, transformOrigin: 'top right' }}>{typeof item.groupId === 'number' && groupNames[item.groupId] ? <><GroupName name={groupNames[item.groupId]} index={item.groupId} />，{fontLabel(item['font-size'])}</> : <>未分組，{fontLabel(item['font-size'])}</>}</span>
+        <FontLabel item={item} groupNames={groupNames} scale={scale} />
         {selection.page === page.id && selected.includes(item._id) && editing?.id !== item._id && <>
           {frameControls.map(corner => <button key={`${corner.x}-${corner.y}`} type="button" className="pl-text-step" aria-label={corner.label} title={`${corner.hint}（套用所有選取文字）`} style={{
             width: 22 / scale, height: 22 / scale, fontSize: 17 / scale, borderWidth: 1 / scale,
@@ -234,3 +234,12 @@ export const TextPage = memo(function TextPage({ project, page, scale, edge, cle
     {error && <div className="pl-image-error">{error}</div>}
   </div>
 })
+
+function FontLabel({ item, groupNames, scale }: { item: Item; groupNames: readonly string[]; scale: number }) {
+  const index = typeof item.groupId === 'number' && groupNames[item.groupId] ? item.groupId : undefined
+  const backgroundColor = useGroupColor(index, index === undefined ? '' : groupNames[index])
+  const label = textInfoLabel(item, groupNames)
+  return <span className="pl-font-label pl-current-font" aria-label={`分組與字號 ${label}`} title={label}
+    style={{ backgroundColor, fontSize: 11 / scale, padding: `${2 / scale}px ${4 / scale}px`, bottom: -19 / scale,
+      transform: `rotate(${item.rotation}deg)`, transformOrigin: 'top right' }}>{label}</span>
+}

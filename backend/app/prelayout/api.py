@@ -163,6 +163,14 @@ def router(store, detector, max_bytes):
             return call(store.update_groups, pid, data.get('expected_revision'), data.get('names'),
                         data.get('fonts'), data.get('apply_font_groups'))
 
+    @api.put('/projects/{pid}/group-template')
+    def group_template(pid: str, data: dict = Body(...)):
+        with store.lock(pid):
+            if call(detector.busy, pid):
+                raise HTTPException(409, '此項目正在偵測，請等待完成或取消')
+            return call(store.replace_group_template, pid, data.get('expected_revision'),
+                        data.get('groupList'), data.get('mapping'))
+
     @api.get('/projects/{pid}/question-records')
     def question_records(pid: str):
         return call(store.question_records, pid)

@@ -10,8 +10,12 @@ import { adjustedItems, textShortcut, type TextAdjustment } from './shortcuts'
 import { pasteFrame } from './frame-clipboard'
 import { useFrameClipboard } from './use-frame-clipboard'
 import { ShortcutHelp } from './ShortcutHelp'
+import { GroupContext } from './group-context'
+import { prepareGroupTemplate } from './group-template'
+import { maxGroupImportBytes } from './group-import'
 import { GroupName } from './GroupName'
 import { PageNavigation, type PageRange } from './PageNavigation'
+import { FloatingToolbar } from './FloatingToolbar'
 import { FloatingPageNavigation } from './FloatingPageNavigation'
 import { usePrelayoutAgent } from './usePrelayoutAgent'
 import { TextReplacementModal } from './TextReplacementModal'
@@ -24,6 +28,7 @@ import { displayFontUrl } from './display-font'
 import { LocalFontPicker } from './LocalFontPicker'
 import { loadLocalFont } from './local-fonts'
 import { getFontCatalogue, refreshFontCatalogue, subscribeFontCatalogue } from './font-catalogue'
+import { koharuPlan } from './koharu'
 import { groupFontChanges } from './group-fonts'
 import { GroupImportModal } from './GroupImportModal'
 import { downloadDiscussion, downloadMeo as downloadMeoFile, downloadOcr, downloadOfflineProject } from './download-discussion'
@@ -167,6 +172,7 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
   })
   const [view] = useState(() => loadViewPreferences(initial.id))
   const [focus, setFocus] = useState(view.focus)
+  const [floatingToolbarOpen, setFloatingToolbarOpen] = useState(false)
   const [showTopControls, setShowTopControls] = useState(view.showTopControls)
   const [fitHeight, setFitHeight] = useState(false)
   const [current, setCurrent] = useState(initial.pages[0].id), [zoom, setZoom] = useState(view.zoom), [compare, setCompare] = useState(view.compare), [clean, setClean] = useState(view.clean), [difference, setDifference] = useState(view.difference), [showText, setShowText] = useState(view.showText), [showMeasure, setShowMeasure] = useState(view.showMeasure)
@@ -305,6 +311,38 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
     setNewGroupName('')
     setGroupError('')
     setGroupOpen(true)
+  }
+  const templateInput = useRef<HTMLInputElement>(null)
+  async function replaceGroups(file: File) {
+    try {
+      if (file.size > maxGroupImportBytes) throw new Error('分組範本超過 5 MB。')
+      const previous = project.template?.groupList || []
+      const { groupList, mapping } = prepareGroupTemplate(JSON.parse((await file.text()).replace(/^\uFEFF/, '')), previous)
+      modal.confirm({
+        title: `替換「${project.name}」分組`, okText: '確認替換分組', cancelText: '取消', width: 560,
+        content: <div style={{ maxHeight: '55vh', overflow: 'auto' }}>
+          <p>依下列順序取代目前清單，保留文字框的個別樣式。仍有文字使用未對應的分組時會停止。</p>
+          {groupList.map((group, i) => <div key={group.name}>
+            <span style={{ color: '#' + group.color }}>■ </span>{i + 1}. {group.name} · {group.font}
+          </div>)}
+          <p>原分組對應</p>
+          {previous.map((group, i) => <div key={i}>{group.name} → {groupList[mapping[i]]?.name ?? '移除空組'}</div>)}
+        </div>,
+        onOk: async () => {
+          setBusy(true)
+          try {
+            if (!await controller.flush()) throw new Error('文字尚未保存，請先處理保存衝突')
+            const result = await request<Project>(projectPath(project.id) + '/group-template',
+              body({ expected_revision: groupRevision, groupList, mapping }, 'PUT'))
+            setProject(result)
+            await controller.acceptTextReplacement(result)
+            setGroupOpen(false)
+            notices.success('分組範本已套用')
+          } catch (error) { setGroupError((error as Error).message) }
+          finally { setBusy(false) }
+        },
+      })
+    } catch (error) { setGroupError((error as Error).message) }
   }
   function appendGroup() {
     const name = newGroupName.trim()
@@ -565,6 +603,38 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
     setToolsMenu(null)
     void execute(() => downloadOcr(project, format))
   }
+  const koharuInput = useRef<HTMLInputElement>(null)
+  async function matchKoharu(file: File) {
+    const data = JSON.parse((await file.text()).replace(/^\uFEFF/, ''))
+    if (!await controller.flush()) throw new Error('請先處理未保存的文字。')
+    const fresh = await request<Project>(projectPath(project.id))
+    const states = await Promise.all(fresh.pages.map(page => controller.load(page.id)))
+    if (controller.dirty || states.some((state, i) => state.data.revision !== fresh.pages[i].revision)) {
+      throw new Error('頁面已變動，請保存並重新開啟項目。')
+    }
+    const versions = states.map(state => state.version)
+    const { changes, total, matched, switched } = koharuPlan(data, states.map(s => s.data), fresh.template?.groupList ?? [])
+    const summary = `匹配 ${matched} / ${total} 框，換組 ${switched} 框，未匹配的文字保持原狀。`
+    if (!changes.size) { notices.info(summary + '沒有需要修改的字體。'); return }
+    const reviewed = fresh.pages.filter(p => changes.has(p.id) && p.reviewed_revision === p.revision).length
+    modal.confirm({
+      title: `套用字體至「${fresh.name}」`, okText: '套用字體', cancelText: '取消',
+      content: <><p>{summary}</p><p>將更新 {changes.size} 頁，包含已指定的個別字體。請確認檔案來自本話。</p>
+        {!!reviewed && <p>其中 {reviewed} 頁會取消完成標記。</p>}</>,
+      onOk: () => execute(async () => {
+        const latest = await request<Project>(projectPath(project.id))
+        if (latest.revision !== fresh.revision || controller.dirty || controller.editing ||
+            states.some((state, i) => state.version !== versions[i] || controller.pages.get(state.data.id) !== state)) {
+          throw new Error('匹配期間項目已變動，請重新匹配。')
+        }
+        controller.editBatch(changes)
+        exportGuard.invalidate()
+        if (!await controller.flush()) throw new Error('部分頁面尚未保存，請檢查保存狀態。')
+        setProject(await request<Project>(projectPath(project.id)))
+        notices.success(summary + '已保存。')
+      }),
+    })
+  }
   async function matchTranslation() {
     if (!await controller.flush()) return
     const candidate = await request<{ project_revision: number; summary: { automatic: number; manual: number } }>(`${projectPath(project.id)}/matches`, body({}))
@@ -589,10 +659,18 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
   const agent = usePrelayoutAgent({ controller, project, current, busy, fontReady, interacting, range, compare, difference, showText, differenceColor, differenceOpacity, zoom, focus, clean,
     go, setCompare, setClean, setDifference, setShowText, setDifferenceColor, setDifferenceOpacity, setZoom: changeZoom, setFocus, refreshProject: async () => setProject(await request<Project>(projectPath(project.id))) })
   const selectionPageLabel = `第 ${Math.max(1, project.pages.findIndex(page => page.id === selection.page) + 1)} 頁`
+  const alignmentTools = <AlignmentControls controller={controller} selection={selection} pageLabel={selectionPageLabel} disabled={busy || !showText} onApplied={() => exportGuard.invalidate()} />
+  const groupTools = <Space size={[4, 4]} wrap className="pl-group-bar">
+    {groupNames.map((name, index) => <Tooltip key={`${index}-${name}`} title={allSelected.length ? `切換選取文字至「${name}」` : '請先選取文字'}>
+      <Button size="small" type={selectedGroupIds.size === 1 && selectedGroupId === index ? 'primary' : 'default'} disabled={!allSelected.length || !showText} onMouseDown={event => event.preventDefault()} onClick={() => patch({ groupId: index })}><GroupName name={name} index={index} /></Button>
+    </Tooltip>)}
+    {!groupNames.length && <span className="pl-muted">尚無分組</span>}
+    <Button size="small" onClick={() => void execute(openGroupOrganizer)}>整理分組</Button>
+  </Space>
   const nextProjectAction = nextProject && <Button size="small" className="pl-next-project" title={`下一篇：${nextProject.name}`}
     disabled={busy || questionExportPending || inlineQuestionPending} loading={leaving}
     onClick={() => void leaveWorkspace(() => onOpenNext(nextProject))}><span>下一篇：{nextProject.name}</span></Button>
-  return <main className={`pl-shell pl-workspace pl-compact-workspace ${showService ? 'pl-show-service' : ''} ${focus ? 'pl-focus-mode' : ''} ${showTopControls ? '' : 'pl-top-controls-hidden'}`}>{modalContext}{noticesContext}{agent.review}
+  return <GroupContext.Provider value={project.template?.groupList ?? []}><main className={`pl-shell pl-workspace pl-compact-workspace ${showService ? 'pl-show-service' : ''} ${focus ? 'pl-focus-mode' : ''} ${showTopControls ? '' : 'pl-top-controls-hidden'}`}>{modalContext}{noticesContext}{agent.review}
     <TextReplacementModal open={replacementOpen} project={project} controller={controller} onClose={() => setReplacementOpen(false)}
       onBusyChange={setBusy} onProject={setProject} onReviewPage={go} />
     <QuestionRecordsModal onExportPendingChange={questionPendingChanged} currentPageId={questionsPage} open={questionsOpen} project={project} controller={controller} onClose={() => setQuestionsOpen(false)} />
@@ -601,7 +679,16 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
     </Modal>
     <GroupImportModal open={groupImportOpen} currentProjectId={project.id} currentGroups={groupDraft.map((name, index) => ({ name, ...(Object.hasOwn(groupFonts, String(index)) ? groupFonts[index] ? { font: groupFonts[index]! } : {} : project.template?.groupList?.[index]?.font ? { font: project.template.groupList[index].font } : {}) }))} onClose={() => setGroupImportOpen(false)} onImport={importGroups} />
     <Modal title="整理分組" width="min(1120px, calc(100vw - 32px))" className="pl-group-organizer" open={groupOpen} okButtonProps={{ disabled: groupCatalogueRefreshing || Object.values(groupFontLoading).some(Boolean) }} okText="保存" cancelText="取消" confirmLoading={busy} onCancel={() => { if (!busy) setGroupOpen(false) }} onOk={() => void saveGroups()}>
-      <div className="pl-group-toolbar"><Button size="small" disabled={busy || groupCatalogueRefreshing || Object.values(groupFontLoading).some(Boolean)} onClick={() => setGroupImportOpen(true)}>匯入其他項目分組</Button><Button size="small" loading={groupCatalogueRefreshing} disabled={busy || Object.values(groupFontLoading).some(Boolean)} onClick={() => {
+      <div className="pl-group-toolbar">
+        <input ref={templateInput} hidden type="file" accept=".json" onChange={event => {
+          const file = event.target.files?.[0]
+          event.target.value = ''
+          if (file) void replaceGroups(file)
+        }} />
+        <Button size="small" disabled={busy || activeDetection(task) || !!newGroupName || Object.keys(groupFonts).length > 0 ||
+          groupDraft.some((name, i) => project.template?.groupList?.[i]?.name !== name)}
+          onClick={() => templateInput.current?.click()}>替換分組範本</Button>
+        <Button size="small" disabled={busy || groupCatalogueRefreshing || Object.values(groupFontLoading).some(Boolean)} onClick={() => setGroupImportOpen(true)}>匯入其他項目分組</Button><Button size="small" loading={groupCatalogueRefreshing} disabled={busy || Object.values(groupFontLoading).some(Boolean)} onClick={() => {
         setGroupCatalogueRefreshing(true); setGroupError('')
         void refreshFontCatalogue().catch(error => setGroupError(error instanceof Error ? error.message : '字體列表更新失敗')).finally(() => setGroupCatalogueRefreshing(false))
       }}>{groupCatalogue.updatedAt ? '更新字體列表' : '讀取字體列表'}</Button><span>{groupCatalogue.updatedAt ? `${groupCatalogue.fonts.length} 款字體 · 已快取` : '尚未讀取字體'}</span></div>
@@ -652,12 +739,18 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
       <p>{!availability ? '正在檢查識別環境…' : !availability.methods[method] ? '尚未準備模型，可稍後再識別。' : availability.gpu_owner ? 'GPU 正忙，請稍後開始。' : '識別環境已就緒。'}</p>
       {error && <Alert type="error" message={error} />}
     </Modal>
+    <input hidden ref={koharuInput} type="file" accept=".json,application/json" onChange={event => {
+      const file = event.target.files?.[0]
+      event.target.value = ''
+      if (file) void execute(() => matchKoharu(file))
+    }} />
     <div id="pl-top-controls" className="pl-top-controls" hidden={!showTopControls}>
       <header className="pl-toolbar"><div className="pl-title"><Button size="small" disabled={busy} onClick={() => void leaveWorkspace(onExit)}>項目列表</Button><strong title={project.name}>{project.name}</strong><Tag color={errors.length ? 'red' : controller.dirty ? 'orange' : 'green'}>{saving ? '保存中' : controller.dirty ? '尚未保存' : '已保存'}</Tag></div>
         <Space size={4} wrap>
           <Popover open={toolsMenu === 'detection'} onOpenChange={open => setToolsMenu(open ? 'detection' : null)} trigger="click" placement="bottomRight" title="偵測與匹配" content={<div className="pl-menu-actions">
             <Button size="small" onClick={() => { setToolsMenu(null); setDetectionToolsOpen(true) }}>偵測原圖文字</Button>
             <Button size="small" disabled={busy || activeDetection(task) || (!project.detection_id && task?.state !== 'completed')} onClick={() => { setToolsMenu(null); void execute(matchTranslation) }}>匹配現有譯文</Button>
+            <Button size="small" disabled={busy || activeDetection(task)} onClick={() => { setToolsMenu(null); koharuInput.current?.click() }}>匹配 Koharu 字體</Button>
           </div>}><Button size="small">偵測與匹配 ▾{activeDetection(task) ? ' · 偵測中' : ''}</Button></Popover>
           <Popover open={toolsMenu === 'files'} onOpenChange={open => setToolsMenu(open ? 'files' : null)} trigger="click" placement="bottomRight" title="匯入／匯出" content={<div className="pl-more-tools pl-file-tools">
             <section><h3>匯入</h3><div className="pl-menu-actions">
@@ -694,15 +787,13 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
         <Button size="small" disabled={busy || activeDetection(task)} title="查看、新增與修改疑問記錄" onClick={() => { setQuestionsPage(current); setQuestionsOpen(true) }}>疑問記錄</Button>
         <Button size="small" disabled={busy || questionExportPending || inlineQuestionPending || activeDetection(task)} title={inlineQuestionPending ? '疑問保存結果尚未確認，請先在右側重試保存' : questionExportPending ? '疑問保存結果尚未確認，請先在疑問記錄中重試保存' : '下載 Markdown：疑問置前，附逐頁全文、原文、註解與概括'} onClick={() => exportProject('discussion')}>導出疑問記錄</Button>
         <span className="pl-tool-divider" aria-hidden="true" />
-        <AlignmentControls controller={controller} selection={selection} pageLabel={selectionPageLabel} disabled={busy || !showText} onApplied={() => exportGuard.invalidate()} />
-      </Space></div>
-      <div className="pl-tool-row pl-group-tools"><span className="pl-tool-label">分組</span><Space size={[4, 4]} wrap className="pl-group-bar">
-        {groupNames.map((name, index) => <Tooltip key={`${index}-${name}`} title={allSelected.length ? `切換選取文字至「${name}」` : '請先選取文字'}>
-          <Button size="small" type={selectedGroupIds.size === 1 && selectedGroupId === index ? 'primary' : 'default'} disabled={!allSelected.length || !showText} onMouseDown={event => event.preventDefault()} onClick={() => patch({ groupId: index })}><GroupName name={name} index={index} /></Button>
-        </Tooltip>)}
-        {!groupNames.length && <span className="pl-muted">尚無分組</span>}
-        <Button size="small" onClick={() => void execute(openGroupOrganizer)}>整理分組</Button>
-      </Space></div>
+        {alignmentTools}
+      </Space>
+        <Button size="small" className="pl-floating-toolbar-trigger" type={floatingToolbarOpen ? 'primary' : 'default'}
+          aria-expanded={floatingToolbarOpen} onMouseDown={event => event.preventDefault()}
+          onClick={() => setFloatingToolbarOpen(open => !open)}>懸浮工具欄</Button>
+      </div>
+      <div className="pl-tool-row pl-group-tools"><span className="pl-tool-label">分組</span>{groupTools}</div>
       <div className="pl-tool-row pl-display-tools"><span className="pl-tool-label">顯示</span><Space size={[8, 4]} wrap>
         {themeToggle}
         <Select size="small" aria-label="縮放" title="相對適合寬度的縮放比例" value={fitHeight ? undefined : zoom} placeholder="適合螢幕高度" onChange={changeZoom} options={[...new Set([.5, .75, 1, 1.5, 2, 3, zoom])].sort((a, b) => a - b).map(value => ({ value, label: value === 1 ? '適合寬度' : `${Math.round(value * 100)}%` }))} />
@@ -747,6 +838,10 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
         }} />
       </aside>
     </div>
+    {floatingToolbarOpen && <FloatingToolbar onClose={() => setFloatingToolbarOpen(false)}>
+      {alignmentTools}
+      <div className="pl-group-tools">{groupTools}</div>
+    </FloatingToolbar>}
     {!showTopControls && <FloatingPageNavigation pages={project.pages} current={current} range={range} onGo={go}>
       <Button icon={<UnorderedListOutlined />} aria-label="返回項目列表" title="返回項目列表"
         disabled={busy} onClick={() => void leaveWorkspace(onExit)} />
@@ -759,5 +854,5 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
       }}>
       {showTopControls ? '收起頂部' : '顯示頂部'}
     </Button>
-  </main>
+  </main></GroupContext.Provider>
 }

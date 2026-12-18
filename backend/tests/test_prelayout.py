@@ -204,6 +204,96 @@ def test_group_names_can_be_added_and_are_exported(store, project):
         store.update_groups(project['id'], 2, ['框內', '框內'])
 
 
+def test_group_template_reorders_references_and_preserves_page_content_and_review(store, project):
+    pid, first, second = project['id'], *project['pages']
+    project['template']['groupList'] = [{'name': '毛筆'}, {'name': '黑體'}, {'name': '未使用'}]
+    store.write(project)
+    values = [item(groupId=0, font='IndividualFont'), item(groupId=1), item(), item(groupId=-1)]
+    store.save_page(pid, first['id'], 0, values, 'group-template-save')
+    store.review_page(pid, first['id'], 1, True)
+    previous = store.read(pid)
+    root = store.directory(pid)
+    original_path = root / previous['pages'][0]['state']
+    original = original_path.read_bytes()
+    old_state = json.loads(original)
+    groups = [{'name': '黑體-W5', 'font': 'Hei', 'color': '#1e88e5', 'font_file': '黑體.ttf'},
+              {'name': '毛筆宋', 'font': 'Brush', 'color': '8E24AA'}]
+    updated = store.replace_group_template(pid, previous['revision'], groups, {'0': 1, '1': 0})
+    state = json.loads((root / updated['pages'][0]['state']).read_bytes())
+    assert [i.get('groupId') for i in state['items']] == [1, 0, None, -1]
+    assert [{k: v for k, v in i.items() if k != 'groupId'} for i in state['items']] == [
+        {k: v for k, v in i.items() if k != 'groupId'} for i in old_state['items']]
+    assert {k: v for k, v in state.items() if k not in {'revision', 'items'}} == {
+        k: v for k, v in old_state.items() if k not in {'revision', 'items'}}
+    assert original_path.read_bytes() == original
+    assert updated['pages'][0]['revision'] == updated['pages'][0]['reviewed_revision'] == 2
+    assert updated['pages'][1] == previous['pages'][1] and updated['pages'][1]['id'] == second['id']
+    assert updated['template']['groupList'][0] == {**groups[0], 'color': '1E88E5'}
+    assert store.translation(pid)['groupList'] == updated['template']['groupList']
+    with pytest.raises(Conflict):
+        store.replace_group_template(pid, previous['revision'], groups, {'0': 1, '1': 0})
+
+
+@pytest.mark.parametrize('groups,mapping', [
+    ([{'name': ''}], {'0': 0}), ([{'name': 'A'}, {'name': ' a '}], {'0': 0}),
+    ([{'name': 'A', 'color': 'red'}], {'0': 0}), ([{'name': 'A', 'font': ''}], {'0': 0}),
+    ([{'name': 'A', 'font': 'bad\nfont'}], {'0': 0}),
+    ([{'name': 'A', 'font_file': '../font.ttf'}], {'0': 0}),
+    ([{'name': 'A', 'font_file': '..'}], {'0': 0}),
+    ([{'name': 'A', 'font_file': 'C:\\font.ttf'}], {'0': 0}),
+    ([{'name': 'A', 'unexpected': 1}], {'0': 0}),
+    ([{'name': 'A'}], {}), ([{'name': 'A'}], {'0': True}),
+    ([{'name': 'A'}], {'0': 1}), ([{'name': 'A'}], {'01': 0}),
+    ([{'name': 'A'}], {'1': 0}),
+])
+def test_group_template_rejects_invalid_request_before_writing(store, project, groups, mapping):
+    pid = project['id']
+    project['template']['groupList'] = [{'name': 'used'}]
+    store.write(project)
+    store.save_page(pid, project['pages'][0]['id'], 0, [item(groupId=0)], 'used-group')
+    previous = store.read(pid)
+    root = store.directory(pid)
+    files = {str(path): path.read_bytes() for path in root.rglob('*.json')}
+    with pytest.raises(ValueError):
+        store.replace_group_template(pid, previous['revision'], groups, mapping)
+    assert {str(path): path.read_bytes() for path in root.rglob('*.json')} == files
+
+
+def test_group_template_api_checks_busy_and_revision(store, project, monkeypatch):
+    pid = project['id']
+    detector = PrelayoutDetection(Settings(), store, ResourceGate())
+    app = FastAPI()
+    app.include_router(router(store, detector, 10_000_000))
+    request = {'expected_revision': 0, 'groupList': [{'name': '新組'}], 'mapping': {}}
+    with TestClient(app) as client:
+        url = f'/api/prelayout/projects/{pid}/group-template'
+        monkeypatch.setattr(detector, 'busy', lambda _pid: True)
+        assert client.put(url, json=request).status_code == 409
+        assert store.read(pid)['revision'] == 0
+        monkeypatch.setattr(detector, 'busy', lambda _pid: False)
+        assert client.put(url, json={**request, 'expected_revision': True}).status_code == 400
+        result = client.put(url, json=request)
+        assert result.status_code == 200 and result.json()['revision'] == 1
+        assert client.put(url, json=request).status_code == 409
+
+
+def test_group_template_manifest_failure_keeps_original_references(store, project, monkeypatch):
+    pid = project['id']
+    project['template']['groupList'] = [{'name': 'old'}]
+    store.write(project)
+    store.save_page(pid, project['pages'][0]['id'], 0, [item(groupId=0)], 'group-template-failure')
+    before = store.read(pid)
+    state_path = store.directory(pid) / before['pages'][0]['state']
+    original = state_path.read_bytes()
+    def fail(_project):
+        raise OSError('manifest unavailable')
+    monkeypatch.setattr(store, 'write', fail)
+    with pytest.raises(OSError, match='manifest unavailable'):
+        store.replace_group_template(pid, before['revision'], [{'name': 'A'}, {'name': 'B'}], {'0': 1})
+    assert store.read(pid) == before
+    assert state_path.read_bytes() == original
+
+
 def test_preview_originals_and_clean_pairing(store, project):
     page = project['pages'][0]
     root = store.directory(project['id'])

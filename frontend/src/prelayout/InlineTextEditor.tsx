@@ -4,7 +4,7 @@ import type { EditorState } from './editor-state'
 import { moveVerticalCaret, resetVerticalCaret } from './caret-navigation'
 import { readEditableText } from './editable-text'
 import { splitTextItem, splitTextParts, type TextBounds } from './split-text'
-import { setDisplayText } from './display-runs'
+import { setDisplayText, symbolCommands } from './display-runs'
 
 function editableLines(document: Document, text: string) {
   return text.split('\n').map(text => {
@@ -37,8 +37,10 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
   const lifetime = useRef({ generation: 0 })
   const finish = useRef<(cancel?: boolean, focusPage?: boolean) => void>(() => {})
   const changed = useRef<() => void>(() => {})
+  const insertQuotes = useRef<() => void>(() => {})
   const split = useRef<() => void>(() => {})
   const savedSelection = useRef<[number, number] | null>(null)
+  const [symbols, setSymbols] = useState(() => symbolCommands(item.text).join(''))
   const [canSplit, setCanSplit] = useState(false)
 
   useLayoutEffect(() => {
@@ -82,6 +84,7 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
     changed.current = () => {
       if (restoringUndoGroup) return
       lastText = read()
+      if (!composing.current) setSymbols(symbolCommands(lastText).join(''))
       session.change(lastText !== original.text)
     }
     const recordNativeEdit = (event: Event) => {
@@ -260,6 +263,18 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
       const stroke = Math.max(0, original['stroke-weight']) * 2
       return { width: bounds.width + stroke, height: bounds.height + stroke }
     }
+    insertQuotes.current = () => {
+      if (ended || composing.current) return
+      const offsets = savedSelection.current || selectionOffsets()
+      savedSelection.current = null
+      if (!offsets) return
+      const start = Math.min(...offsets), end = Math.max(...offsets)
+      const map = separateUndoGroup(readEditableText(node))
+      selectOffsets(map, start, end)
+      replaceWithPlainText(`〝${map.text.slice(start, end)}〞`, map, start, end)
+      selectOffsets(readEditableText(node), start === end ? start + 1 : end + 2)
+      resetVerticalCaret(node)
+    }
     split.current = () => {
       if (ended || composing.current) return
       const offsets = savedSelection.current || selectionOffsets()
@@ -322,9 +337,12 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
         void controller.flush({ localWrite: (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' })
       }
     }} />
-    <button type="button" className="pl-split-text" disabled={!canSplit} aria-label="分割" style={{
-      fontSize: 12 / scale, padding: `${3 / scale}px ${7 / scale}px`, borderWidth: 1 / scale,
-      right: -9 / scale, top: '50%', transform: `translate(100%, -50%) rotate(${item.rotation}deg)`,
+    {symbols && <span aria-hidden="true" className="pl-symbol-preview" style={{ bottom: `calc(100% + ${12 / scale}px)`, fontSize: 18 / scale }}>
+      {symbolCommands(symbols).map((command, index) => <span key={index} style={{ writingMode: item.orientation === 'vertical' ? 'vertical-rl' : 'horizontal-tb' }}>{command}</span>)}
+    </span>}
+    <div className="pl-inline-actions" style={{
+      fontSize: 12 / scale, gap: 5 / scale,
+      right: -9 / scale, top: '50%', transform: `translate(100%, -50%) rotate(${item.rotation}deg) translateY(${12.5 / scale}px)`,
     }} onPointerDown={event => {
       event.stopPropagation(); event.preventDefault()
       const selection = window.getSelection(), node = element.current
@@ -335,6 +353,9 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
     }} onMouseDown={event => {
       // WebKit can send mousedown without pointerdown after a drag.
       event.preventDefault()
-    }} onClick={event => { event.stopPropagation(); split.current() }}>分割</button>
+    }} onClick={event => event.stopPropagation()}>
+      <button type="button" className="pl-split-text" disabled={!canSplit} onClick={() => split.current()}>分割</button>
+      <button type="button" className="pl-insert-quotes" title="插入 〝〞，或用引號包住選取文字" onClick={() => insertQuotes.current()}>插入熱情雙</button>
+    </div>
   </>
 }
