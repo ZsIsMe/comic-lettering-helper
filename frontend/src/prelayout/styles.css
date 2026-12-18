@@ -262,3 +262,10 @@
 .pl-workspace:has(.pl-viewport--document) .pl-top-controls{position:sticky;top:var(--pl-document-service-height);z-index:15;background:var(--pl-ui-panel,#fcfaf6)}
 :root:has(.pl-viewport--document) .app-statusbar{position:sticky;top:0;z-index:16;background:#fcfaf6}
 .pl-symbol-preview{position:absolute;right:0;display:flex;writing-mode:horizontal-tb;pointer-events:none;user-select:none;color:#fff;background:#293443;padding:.15em .35em;gap:.25em;border-radius:.25em;-webkit-text-stroke:0;line-height:1.25}
+.pl-annotations{position:absolute;top:0;left:0;width:0;height:0;pointer-events:none;user-select:none;writing-mode:horizontal-tb;line-height:1;-webkit-text-stroke:0}
+.pl-annotations>span{position:absolute;transform:translate(-50%,-50%);white-space:pre;font-feature-settings:normal}
+.pl-note-entry{position:absolute;display:flex;gap:.35em;writing-mode:horizontal-tb;background:#fffaf3;border:1px solid #9d684c;padding:.35em;border-radius:.4em;z-index:8;box-shadow:0 2px 6px #0002;font-family:"PingFang TC",sans-serif;line-height:1.4;-webkit-text-stroke:0;color:#713b22}
+.pl-note-entry input{width:9em;border:1px solid #bfaa98;border-radius:.25em;padding:.2em .4em;color:#34271e;background:white;user-select:text}
+.pl-note-entry button{border:none;background:#844527;color:white;border-radius:.25em;padding:.2em .45em;cursor:pointer}
+.pl-annotations .pl-emphasis{font-family:"Adobe Fan Heiti Std","PingFang TC",sans-serif;font-weight:700}
+.pl-annotations .pl-ruby{font-family:"JOJOHOTHei-v1.1","Prelayout CJK","PingFang TC",sans-serif;font-weight:500}

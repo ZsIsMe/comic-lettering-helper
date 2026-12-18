@@ -694,3 +694,13 @@ def test_version_three_particle_candidate_upgrades_without_changing_manual_text(
     assert not any(line.startswith('的') for line in selected.split('\n'))
     assert selected.replace('\n', '') == source
     assert disk_snapshot(store, project['id']) == before
+
+
+def test_default_break_does_not_invalidate_explicit_annotation_ranges():
+    from app.prelayout.import_line_breaks import apply_ctd_defaults
+    item = {'_id': 'one', 'text': '劍橋大學', 'customStyles': {
+        'annotations': [{'type': 'emphasis', 'start': 2, 'end': 4}]}}
+    suggestions = {'one': {'original_text': item['text'], 'source_line_count': 2,
+                           'candidates': [{'line_count': 2, 'text': '劍橋\n大學'}]}}
+    apply_ctd_defaults([item], suggestions, ['one'])
+    assert item['text'] == '劍橋大學'

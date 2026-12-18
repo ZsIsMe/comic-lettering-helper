@@ -1,3 +1,4 @@
+import { reflowAnnotations, withAnnotations, type Annotation } from './annotations'
 import type { Item } from './types'
 import { uid } from './types'
 
@@ -51,7 +52,26 @@ export function splitTextItem(items: Item[], id: string, draft: string, start: n
     color: original.color, 'stroke-color': original['stroke-color'], 'stroke-weight': original['stroke-weight'],
     match_status: 'manual', ...(typeof original.groupId === 'number' ? { groupId: original.groupId } : {}),
   }
-  const result = items.map(item => item._id === id ? { ...item, text: remainder, match_status: 'manual' } : item)
-  result.push(fresh)
+  if (original.font) fresh.font = original.font
+  const { kept, moved } = splitAnnotations(original, draft, parts)
+  const result = items.map(item => item._id === id ? withAnnotations({ ...item, text: remainder, match_status: 'manual' }, kept) : item)
+  result.push(withAnnotations(fresh, moved))
   return { items: result, originalId: id, newId: fresh._id, selectedText, remainder }
+}
+
+export function splitAnnotations(original: Item, draft: string, parts: NonNullable<ReturnType<typeof splitTextParts>>) {
+  const { selectedText } = parts
+  const kept: Annotation[] = [], moved: Annotation[] = []
+  for (const a of reflowAnnotations(original, draft)) {
+    const start = Math.max(a.start, parts.start), end = Math.min(a.end, parts.end)
+    if (start >= end) {
+      const shift = a.start >= parts.end ? selectedText.length : 0
+      kept.push({ ...a, start: a.start - shift, end: a.end - shift })
+      continue
+    }
+    const remains = a.start < parts.start || a.end > parts.end
+    if (!remains || a.type === 'emphasis') moved.push({ ...a, start: start - parts.start, end: end - parts.start })
+    if (remains) kept.push({ ...a, start: Math.min(a.start, parts.start), end: Math.max(parts.start, a.end - selectedText.length) })
+  }
+  return { kept, moved }
 }

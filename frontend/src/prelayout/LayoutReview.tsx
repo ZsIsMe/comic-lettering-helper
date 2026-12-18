@@ -25,7 +25,7 @@ function ReviewPanel({ project, page, region, scale, mode, cleanBackground, titl
     <div className="pl-review-crop" style={{ width: width * scale, height: height * scale }}>
       <div className="pl-review-scene pl-shell" style={{ width, height, transform: `scale(${scale})` }}>
         <LayeredImage project={project} page={page} clean={clean} className="pl-review-image" options={options} errorScale={1 / scale} style={{ left: bounded ? 0 : -x1, top: bounded ? 0 : -y1, width: bounded ? width : page.width, height: bounded ? height : page.height, right: 'auto', bottom: 'auto' }} />
-        {mode !== 'original' && page.items.map((item: Item) => <div key={item._id} className="pl-text pl-review-text" style={{ ...textStyle(item, page), left: item.x * page.width - x1, top: item.y * page.height - y1 }}>{<DisplayText text={item.text} orientation={item.orientation} />}</div>)}
+        {mode !== 'original' && page.items.map((item: Item) => <div key={item._id} className="pl-text pl-review-text" style={{ ...textStyle(item, page), left: item.x * page.width - x1, top: item.y * page.height - y1 }}>{<DisplayText item={item} text={item.text} orientation={item.orientation} />}</div>)}
       </div>
     </div>
     {!compact && <p>{x1}, {y1} → {x2}, {y2} · 原圖像素</p>}

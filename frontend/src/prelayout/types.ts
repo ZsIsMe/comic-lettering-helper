@@ -1,4 +1,7 @@
+import type { Annotation } from './annotations'
+
 export type Item = {
+  customStyles?: { annotations?: Annotation[]; [key: string]: unknown };
   _id: string; text: string; x: number; y: number; 'font-size': number; rotation: number;
   orientation: 'vertical' | 'horizontal'; color: string; 'stroke-color': string; 'stroke-weight': number;
   font?: string; xyxy_pixel?: number[]; index?: number; groupId?: number; match_status?: string; need_inpaint?: boolean;

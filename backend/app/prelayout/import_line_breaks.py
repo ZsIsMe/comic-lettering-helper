@@ -24,6 +24,11 @@ def apply_ctd_defaults(items, suggestions, eligible_ids):
             continue
         option = next((option for option in suggestion['candidates']
                        if option['line_count'] == suggestion['source_line_count']), None)
+        # Preserve explicit breaks in styled text. The editor can remap
+        # UTF-16 ranges when the user chooses a different suggestion.
+        styles = item.get('customStyles')
+        if isinstance(styles, dict) and styles.get('annotations'):
+            continue
         if option is not None:
             item['text'] = option['text']
 

@@ -967,3 +967,39 @@ def test_windows_handoff_rejects_reused_pid(store, monkeypatch):
     monkeypatch.setattr(psutil, 'process_iter', lambda *args: [Reused()])
     assert detector.windows_workers({'id': did, 'pid': 12345, 'process_created_at': 100.0}) == []
     assert len(detector.windows_workers({'id': did, 'pid': 12345, 'process_created_at': 200.0})) == 1
+
+
+def test_nested_annotations_roundtrip_replacement_and_removal(store):
+    path = Path(__file__).resolve().parents[2] / 'frontend/tests/fixtures/annotations-Meo.json'
+    raw = json.loads(path.read_text())
+    source = raw['transMap']['1.png']
+    source[0]['customStyles']['future'] = {'keep': True}
+    project = store.create('標註', [('1.png', picture((1000, 1000)))])
+    pid, page = project['id'], project['pages'][0]['id']
+    store.import_translation(pid, json.dumps(raw).encode(), 'bt', 0, True)
+    def exported():
+        return store.translation(pid)['transMap']['1.png']
+    assert [(x['text'], x.get('customStyles')) for x in exported()] == [
+        (x['text'], x.get('customStyles')) for x in source]
+    key = {'page_id': page, 'item_id': store.page(pid, page)['items'][0]['_id']}
+    store.apply_text_replacements(pid, '這就是', '😀', store.read(pid)['revision'], [key], 'apply-marks')
+    assert exported()[0]['customStyles']['annotations'][1]['start'] == 2
+    store.undo_text_replacement(pid, 'apply-marks', store.read(pid)['revision'], 'undo-marks')
+    assert exported()[0]['customStyles'] == source[0]['customStyles']
+    del source[0]['customStyles']
+    store.import_translation(pid, json.dumps(raw).encode(), 'bt', store.read(pid)['revision'], True)
+    assert 'customStyles' not in exported()[0]
+
+
+def test_replacement_undo_guards_new_marks(store, project):
+    pid, page = project['id'], project['pages'][0]['id']
+    original = item()
+    store.save_page(pid, page, 0, [original], 'save-original')
+    store.apply_text_replacements(pid, '測試', '測', store.read(pid)['revision'],
+                                  [{'page_id': page, 'item_id': original['_id']}], 'apply-1')
+    state = store.page(pid, page)
+    state['items'][0]['customStyles'] = {'annotations': [{'type': 'emphasis', 'start': 0, 'end': 1}]}
+    store.save_page(pid, page, state['revision'], state['items'], 'save-mark')
+    assert not store.latest_text_replacement(pid)['can_undo']
+    with pytest.raises(Conflict, match='標註已變更'):
+        store.undo_text_replacement(pid, 'apply-1', store.read(pid)['revision'], 'undo-1')

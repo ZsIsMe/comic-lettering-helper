@@ -1,3 +1,5 @@
+import { annotationLines } from './annotation-layout'
+import { annotations } from './annotations'
 import type { CSSProperties } from 'react'
 import { color, transform } from './geometry'
 import type { Item, PageData } from './types'
@@ -48,7 +50,7 @@ export async function measurePage(page: PageData): Promise<PageMeasurement> {
     node.style.fontFeatureSettings = String(style.fontFeatureSettings)
     node.style.color = String(style.color)
     node.style.webkitTextStroke = String(style.WebkitTextStroke)
-    setDisplayText(node, item.text, item.orientation)
+    setMeasuredText(node, item)
     root.appendChild(node)
     nodes.set(item._id, node)
   }
@@ -129,4 +131,15 @@ export function candidateSheetScales(groups: { region: TextRect; candidates: unk
   const contentHeight = groups.reduce((sum, group, index) => sum + (group.region[3] - group.region[1]) * scales[index], 0)
   const factor = Math.min(1, Math.max(1, height - groups.length * 70) / Math.max(1, contentHeight))
   return scales.map(scale => scale * factor)
+}
+
+export function setMeasuredText(node: HTMLElement, item: Item) {
+  const lines = annotationLines(item.text, annotations(item))
+  if (!lines.length) setDisplayText(node, item.text, item.orientation)
+  for (const line of lines) {
+    const block = document.createElement('div')
+    block.style.paddingBlockStart = line.padding + 'em'
+    setDisplayText(block, line.text, item.orientation)
+    node.appendChild(block)
+  }
 }

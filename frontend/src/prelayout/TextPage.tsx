@@ -197,7 +197,7 @@ export const TextPage = memo(function TextPage({ project, page, scale, edge, cle
           }
           if (editing?.id !== item._id) down(event, item)
         }} onPointerMove={move} onPointerUp={event => end(event)} onPointerCancel={event => end(event, true)} onDoubleClick={event => { beginInlineEdit(event, item) }}>
-        {editing?.id === item._id ? <InlineTextEditor key={item._id} item={item} page={page.id} controller={controller} point={editing} pageWidth={page.width} scale={scale} onSplit={ids => onSelect({ page: page.id, ids: [ids.at(-1)!] })} onFinish={() => setEditing(current => current?.id === item._id ? null : current)} /> : <DisplayText text={preview?.id === item._id ? preview.text : item.text} orientation={item.orientation} />}
+        {editing?.id === item._id ? <InlineTextEditor key={item._id} item={item} page={page.id} controller={controller} point={editing} pageWidth={page.width} scale={scale} onSplit={ids => onSelect({ page: page.id, ids: [ids.at(-1)!] })} onFinish={() => setEditing(current => current?.id === item._id ? null : current)} /> : <DisplayText item={item} text={preview?.id === item._id ? preview.text : item.text} orientation={item.orientation} />}
         <FontLabel item={item} groupNames={groupNames} scale={scale} />
         {selection.page === page.id && selected.includes(item._id) && editing?.id !== item._id && <>
           {frameControls.map(corner => <button key={`${corner.x}-${corner.y}`} type="button" className="pl-text-step" aria-label={corner.label} title={`${corner.hint}（套用所有選取文字）`} style={{

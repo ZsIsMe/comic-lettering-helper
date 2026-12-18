@@ -97,7 +97,7 @@ function InlineFixture({ controller, scale, open }: { controller: EditorState; s
       {state.data.items.map((item, index) => <div key={item._id} data-fixture-item={index} className={point && index === 0 ? 'pl-text editing' : 'pl-text'} style={textStyle(item, fixturePage)}
         onDoubleClick={event => setPoint({ x: event.clientX, y: event.clientY })}>
         {point && index === 0 ? <InlineTextEditor item={item} page={fixturePage.id} controller={controller} point={point} pageWidth={fixturePage.width} scale={scale}
-          onSplit={() => {}} onFinish={() => setPoint(null)} /> : <DisplayText text={item.text} orientation={item.orientation} />}
+          onSplit={() => {}} onFinish={() => setPoint(null)} /> : <DisplayText item={item} text={item.text} orientation={item.orientation} />}
       </div>)}
     </div></div>
     <output id="saved">{JSON.stringify({ items:state.data.items.map(item => item.text), undo:state.undo.length, redo:state.redo.length, saves })}</output>
@@ -149,7 +149,7 @@ function ActionFixture() {
   const state = actionFixtureState
   const updateStatus = () => {
     const output = document.querySelector('#action-status')
-    if (output) output.textContent = JSON.stringify({ edits: actionFixtureEdits, undo: state.undo.length, selected: actionFixtureSelection.ids, items: state.data.items.map(value => ({ id:value._id,text:value.text,x:+value.x.toFixed(4),y:+value.y.toFixed(4),color:value.color,stroke:value['stroke-weight'],strokeColor:value['stroke-color'],orientation:value.orientation,rotation:value.rotation,index:value.index,groupId:value.groupId,hasBox:!!value.xyxy_pixel })) }, null, 2)
+    if (output) output.textContent = JSON.stringify({ edits: actionFixtureEdits, undo: state.undo.length, selected: actionFixtureSelection.ids, items: state.data.items.map(value => ({ id:value._id,text:value.text,customStyles:value.customStyles,x:+value.x.toFixed(4),y:+value.y.toFixed(4),color:value.color,stroke:value['stroke-weight'],strokeColor:value['stroke-color'],orientation:value.orientation,rotation:value.rotation,index:value.index,groupId:value.groupId,hasBox:!!value.xyxy_pixel })) }, null, 2)
   }
   actionFixtureRender = () => { rerender(value => value + 1); updateStatus() }
   actionFixtureSelection = selected
@@ -193,4 +193,20 @@ for (const [id,start,end] of [['select-partial',2,6],['select-multiline',2,10]] 
   const button = document.querySelector<HTMLButtonElement>('#'+id)!
   button.onpointerdown = event => event.preventDefault()
   button.onclick = () => selectActionRange(start,end)
+}
+
+import annotationsFixture from './fixtures/annotations-Meo.json'
+import { loadLocalFont } from '../src/prelayout/local-fonts'
+
+const samples = annotationsFixture.transMap['1.png'] as unknown as Item[]
+if (location.search === '?annotations') {
+  const root = document.createElement('div')
+  document.body.replaceChildren(root)
+  document.body.style.margin = '0'
+  await Promise.all(samples.map(item => loadLocalFont(item.font).catch(() => {})))
+  createRoot(root).render(<div className="pl-shell" style={{ position: 'relative', width: 1000, height: 1000, background: 'white' }}>
+    {samples.map(item => <div key={item.index} className="pl-text" style={textStyle(item, { width: 1000, height: 1000 })}>
+      <DisplayText item={item} text={item.text} orientation={item.orientation} />
+    </div>)}
+  </div>)
 }

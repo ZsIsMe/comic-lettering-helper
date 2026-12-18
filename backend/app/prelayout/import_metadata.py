@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 ITEM_STATE_FIELDS = {
-    '_id', 'index', 'text', 'groupId', 'x', 'y', 'font-size', 'rotation',
+    '_id', 'index', 'text', 'customStyles', 'groupId', 'x', 'y', 'font-size', 'rotation',
     'orientation', 'color', 'stroke-color', 'stroke-weight', 'xyxy_pixel',
     'need_inpaint', 'font_size', 'max_break', 'text-direction', 'bbox', 'center_normalized',
 }

@@ -1,10 +1,14 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { Item } from './types'
 import type { EditorState } from './editor-state'
 import { moveVerticalCaret, resetVerticalCaret } from './caret-navigation'
 import { readEditableText } from './editable-text'
-import { splitTextItem, splitTextParts, type TextBounds } from './split-text'
-import { setDisplayText, symbolCommands } from './display-runs'
+import { splitAnnotations, splitTextItem, splitTextParts, type TextBounds } from './split-text'
+import { annotationLines, eligible } from './annotation-layout'
+import { AnnotationLayer } from './AnnotationLayer'
+import { reflowAnnotations, updateAnnotation, withAnnotations, type Annotation } from './annotations'
+import { setMeasuredText } from './layout-review'
+import { symbolCommands } from './display-runs'
 
 function editableLines(document: Document, text: string) {
   return text.split('\n').map(text => {
@@ -41,6 +45,11 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
   const split = useRef<() => void>(() => {})
   const savedSelection = useRef<[number, number] | null>(null)
   const [symbols, setSymbols] = useState(() => symbolCommands(item.text).join(''))
+  const [canAnnotate, setCanAnnotate] = useState(false)
+  const [draftText, setDraftText] = useState(item.text)
+  const [note, setNote] = useState<{ start: number; end: number; value: string } | null>(null)
+  const annotate = useRef<(type: 'emphasis' | 'ruby') => void>(() => {})
+  const applied = useRef<Annotation[] | null>(null)
   const [canSplit, setCanSplit] = useState(false)
 
   useLayoutEffect(() => {
@@ -62,7 +71,11 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
       const text = read(), start = Math.min(...offsets), end = Math.max(...offsets)
       return start !== end && !!text.slice(start, end).trim() && text.slice(0, start).length + text.slice(end).length > 0
     }
-    const inspectSelection = () => setCanSplit(!composing.current && validSelection(selectionOffsets()))
+    const inspectSelection = () => {
+      const offsets = composing.current ? null : selectionOffsets()
+      setCanSplit(validSelection(offsets))
+      setCanAnnotate(!!offsets && eligible(read().slice(Math.min(...offsets), Math.max(...offsets))))
+    }
     document.addEventListener('selectionchange', inspectSelection)
     let ended = false
     let lastText = original.text
@@ -75,8 +88,12 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
       const text = node.isConnected ? read() : lastText
       session.end()
       const state = controller.pages.get(page)
-      if (!cancel && text !== original.text && state?.data.items.some(value => value._id === original._id)) {
-        controller.edit(page, state.data.items.map(value => value._id === original._id ? { ...value, text, match_status: 'manual' } : value))
+      if (!cancel && (text !== original.text || applied.current) && state?.data.items.some(value => value._id === original._id)) {
+        controller.edit(page, state.data.items.map(value => {
+          if (value._id !== original._id) return value
+          const next = { ...value, text, match_status: 'manual' }
+          return applied.current ? withAnnotations(next, applied.current) : next
+        }))
       }
       if (focusPage) node.closest<HTMLElement>('.pl-viewport')?.focus({ preventScroll: true })
       onFinish()
@@ -84,6 +101,7 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
     changed.current = () => {
       if (restoringUndoGroup) return
       lastText = read()
+      setDraftText(lastText)
       if (!composing.current) setSymbols(symbolCommands(lastText).join(''))
       session.change(lastText !== original.text)
     }
@@ -245,11 +263,12 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
     node.addEventListener('dragover', dragOver)
     node.addEventListener('dragend', dragEnd)
     node.addEventListener('drop', drop)
-    const measure = (text: string): TextBounds => {
+    const measure = (text: string, marks: Annotation[]): TextBounds => {
       const probe = node.cloneNode(false) as HTMLElement
       const computed = getComputedStyle(node)
       probe.removeAttribute('contenteditable'); probe.removeAttribute('role'); probe.removeAttribute('aria-label')
-      setDisplayText(probe, text, original.orientation)
+      probe.removeAttribute('id')
+      setMeasuredText(probe, withAnnotations({ ...original, text }, marks))
       Object.assign(probe.style, {
         position: 'fixed', left: '-10000px', top: '0', visibility: 'hidden', pointerEvents: 'none', transform: 'none',
         width: 'max-content', height: 'max-content', font: computed.font, fontFamily: computed.fontFamily,
@@ -275,6 +294,27 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
       selectOffsets(readEditableText(node), start === end ? start + 1 : end + 2)
       resetVerticalCaret(node)
     }
+    annotate.current = type => {
+      const offsets = savedSelection.current || selectionOffsets()
+      savedSelection.current = null
+      if (ended || composing.current || !offsets) return
+      const text = read()
+      let start = Math.min(...offsets), end = Math.max(...offsets)
+      if (!text.slice(start, end).trim()) return
+      const marks = reflowAnnotations(original, text)
+      if (type === 'emphasis') {
+        applied.current = updateAnnotation(marks, start, end)
+        finish.current(false, true)
+        return
+      }
+      const existing = marks.find(a => a.type === 'ruby' && a.start < end && a.end > start)
+      if (existing?.type === 'ruby') {
+        start = existing.start
+        end = existing.end
+      }
+      setDraftText(text)
+      setNote({ start, end, value: existing?.type === 'ruby' ? existing.text : '' })
+    }
     split.current = () => {
       if (ended || composing.current) return
       const offsets = savedSelection.current || selectionOffsets()
@@ -285,12 +325,13 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
       if (!parts) return
       const state = controller.pages.get(page)
       if (!state) return
+      const { kept, moved } = splitAnnotations(original, text, parts)
       const result = splitTextItem(state.data.items, original._id, text, start, end, initial.current.pageWidth, {
-        remainder: measure(parts.remainder), selected: measure(parts.selectedText),
+        remainder: measure(parts.remainder, kept), selected: measure(parts.selectedText, moved),
       })
       if (!result) return
       ended = true; session.end()
-      const draftItems = state.data.items.map(value => value._id === original._id ? { ...value, text, match_status: 'manual' } : value)
+      const draftItems = state.data.items.map(value => value._id === original._id ? withAnnotations({ ...value, text, match_status: 'manual' }, reflowAnnotations(value, text)) : value)
       controller.edit(page, result.items, true, undefined, false, draftItems)
       initial.current.onSplit([result.originalId, result.newId])
       node.closest<HTMLElement>('.pl-viewport')?.focus({ preventScroll: true })
@@ -318,13 +359,42 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
     }
   }, [controller, page])
 
-  return <><div ref={element} className="pl-inline-editor" contentEditable="true" suppressContentEditableWarning
+  // The page clips its contents. Keep the controls inside its visible area
+  // even when the selected frame sits against the right or bottom edge.
+  const controls = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const panel = controls.current, owner = element.current?.parentElement
+    const page = owner?.closest('.pl-page')?.getBoundingClientRect()
+    if (!panel || !page || !owner) return
+    const viewport = owner.closest('.pl-viewport')?.getBoundingClientRect() || page
+    const right = Math.min(page.right, viewport.right) - 4
+    const left = Math.max(page.left, viewport.left) + 4
+    const top = Math.max(page.top, viewport.top) + 4
+    const bottom = Math.min(page.bottom, viewport.bottom) - 4
+    const box = panel.getBoundingClientRect()
+    const x = box.right > right ? owner.getBoundingClientRect().left - 9 - box.width : box.left
+    const dx = Math.max(left, Math.min(x, right - box.width)) - box.left
+    const dy = Math.max(top, Math.min(box.top, bottom - box.height)) - box.top
+    const base = panel.style.transform
+    panel.style.transform += ` translate(${dx / scale}px,${dy / scale}px)`
+    return () => { panel.style.transform = base }
+  }, [scale, note, draftText, item.rotation])
+
+  const previewMarks = reflowAnnotations(item, draftText)
+  const preview = note ? updateAnnotation(previewMarks, note.start, note.end, note.value) : previewMarks
+  const lines = annotationLines(draftText, preview)
+  const editorId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
+  const commitNote = () => {
+    if (JSON.stringify(preview) !== JSON.stringify(previewMarks)) applied.current = preview
+    finish.current(false, true)
+  }
+  return <><div ref={element} id={`pl-edit-${editorId}`} className="pl-inline-editor" contentEditable="true" suppressContentEditableWarning
     role="textbox" aria-label="原位編輯文字" aria-multiline="true" spellCheck={false}
     onPointerDown={event => { event.stopPropagation(); resetVerticalCaret(event.currentTarget) }} onDoubleClick={event => event.stopPropagation()}
     onInput={event => { resetVerticalCaret(event.currentTarget); changed.current() }}
-    onCompositionStart={() => { composing.current = true; setCanSplit(false) }}
+    onCompositionStart={() => { composing.current = true; setCanSplit(false); setCanAnnotate(false) }}
     onCompositionEnd={() => { composing.current = false; changed.current() }}
-    onBlur={() => finish.current()}
+    onBlur={event => { if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest('.pl-note-entry'))) finish.current() }}
     onKeyDown={event => {
       event.stopPropagation()
       if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return
@@ -337,14 +407,41 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
         void controller.flush({ localWrite: (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' })
       }
     }} />
+    {lines.length > 0 && <>
+      <style>{lines.map((line, i) => line.padding ? `#pl-edit-${editorId}>div:nth-child(${i + 1}){padding-block-start:${line.padding}em}` : '').join('')}</style>
+      <AnnotationLayer item={item} lines={lines} editing />
+    </>}
     {symbols && <span aria-hidden="true" className="pl-symbol-preview" style={{ bottom: `calc(100% + ${12 / scale}px)`, fontSize: 18 / scale }}>
       {symbolCommands(symbols).map((command, index) => <span key={index} style={{ writingMode: item.orientation === 'vertical' ? 'vertical-rl' : 'horizontal-tb' }}>{command}</span>)}
     </span>}
-    <div className="pl-inline-actions" style={{
+    {note ? <div ref={controls} className="pl-note-entry" style={{
+      right: -9 / scale, top: '50%', fontSize: 13 / scale, transform: `translate(100%, -50%) rotate(${item.rotation}deg)`,
+    }} onPointerDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
+      <input autoFocus value={note.value} aria-label="注釋文字" placeholder="輸入注釋" maxLength={128}
+        onChange={e => setNote({ ...note, value: e.target.value })}
+        onBlur={e => { if (e.relatedTarget === element.current) setNote(null); else finish.current() }}
+        onKeyDown={e => {
+          e.stopPropagation()
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return
+          if (e.key === 'Enter') { e.preventDefault(); commitNote() }
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            const node = element.current!
+            node.focus({ preventScroll: true })
+            const map = readEditableText(node), a = map.pointAt(note.start), b = map.pointAt(note.end)
+            node.ownerDocument.getSelection()?.setBaseAndExtent(a.node, a.offset, b.node, b.offset)
+            setNote(null)
+          }
+        }} />
+      <button type="button" onPointerDown={e => e.preventDefault()} onClick={commitNote}>
+        {note.value.trim() ? '確定' : previewMarks.some(a => a.type === 'ruby' && a.start < note.end && a.end > note.start) ? '移除' : '取消'}
+      </button>
+    </div> : <div ref={controls} className="pl-inline-actions" style={{
       fontSize: 12 / scale, gap: 5 / scale,
-      right: -9 / scale, top: '50%', transform: `translate(100%, -50%) rotate(${item.rotation}deg) translateY(${12.5 / scale}px)`,
+      right: -9 / scale, top: '50%', transform: `translate(100%, -50%) rotate(${item.rotation}deg) translateY(${37.5 / scale}px)`,
     }} onPointerDown={event => {
       event.stopPropagation(); event.preventDefault()
+      savedSelection.current = null
       const selection = window.getSelection(), node = element.current
       if (selection?.anchorNode && selection.focusNode && node?.contains(selection.anchorNode) && node.contains(selection.focusNode)) {
         const map = readEditableText(node)
@@ -356,6 +453,8 @@ export function InlineTextEditor({ item, page, controller, point, onFinish, page
     }} onClick={event => event.stopPropagation()}>
       <button type="button" className="pl-split-text" disabled={!canSplit} onClick={() => split.current()}>分割</button>
       <button type="button" className="pl-insert-quotes" title="插入 〝〞，或用引號包住選取文字" onClick={() => insertQuotes.current()}>插入熱情雙</button>
-    </div>
+      <button type="button" disabled={!canAnnotate} title="再次選取可取消著重號" onClick={() => annotate.current('emphasis')}>著重號</button>
+      <button type="button" disabled={!canAnnotate} title="輸入小字，清空後確認可移除" onClick={() => annotate.current('ruby')}>注釋</button>
+    </div>}
   </>
 }

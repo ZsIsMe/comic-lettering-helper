@@ -252,3 +252,65 @@ test('release, a different selection and a different adjustment each split undo'
   assert.equal(state.data.items[2]['font-size'], 50)
   controller.dispose()
 })
+
+test('range changes preserve UTF-16 offsets, sibling styles and independent annotations', () => {
+  const { updateAnnotation, reflowAnnotations, withAnnotations } = sources().load('annotations')
+  const base = { ...fixture()[0], text: '😀劍橋大學', customStyles: { future: { size: 2 } } }
+  const dots = updateAnnotation([], 2, 6)
+  const marks = updateAnnotation(dots, 2, 6, ' CAMBRIDGE ')
+  const item = withAnnotations(base, marks)
+  assert.deepEqual(withAnnotations(item, []), base)
+  assert.deepEqual(updateAnnotation(marks, 2, 6, ''), dots)
+  assert.deepEqual(updateAnnotation(marks, 3, 5).filter(a => a.type === 'emphasis').map(a => [a.start,a.end]), [[2,3],[5,6]])
+  assert.deepEqual(reflowAnnotations(item, '😀劍橋\n大學'), marks.map(m => ({ ...m, end: 7 })))
+  assert.deepEqual(reflowAnnotations(item, '😀'), [])
+  assert.deepEqual(reflowAnnotations(item, '校😀劍橋大學'), marks.map(m => ({ ...m, start: 3, end: 7 })))
+})
+
+test('split moves ruby once and divides emphasis across the two editable frames', () => {
+  const base = { ...fixture()[0], text: '去劍橋吧', customStyles: { annotations: [
+    { type:'emphasis', start:0, end:4 }, { type:'ruby', start:1, end:3, text:'劍橋' },
+  ] } }
+  const result = splitTextItem([base], 'a', base.text, 1, 3, 1000, undefined, () => 'b')
+  assert.deepEqual(result.items.map(i => i.text), ['去吧', '劍橋'])
+  assert.deepEqual(result.items.map(i => i.customStyles.annotations.map(a => [a.type,a.start,a.end])),
+    [[['emphasis',0,2]], [['emphasis',0,2],['ruby',0,2]]])
+})
+
+test('shared Meo samples reserve space only for marked lines and stack only where needed', () => {
+  const { annotationLines, positionMarks } = sources().load('annotation-layout')
+  const items = require('./fixtures/annotations-Meo.json').transMap['1.png']
+  const plans = items.map(i => annotationLines(i.text, i.customStyles?.annotations || []))
+  assert.equal(plans[0][0].notes[0].stacked, false)
+  assert.equal(plans[1][0].padding, 0)
+  assert.equal(plans[1][1].dots.length, 4)
+  assert.equal(plans[2][0].notes[0].stacked, true)
+  assert.equal(plans[3][0].notes[0].chars.join(''), 'よこ')
+  assert.deepEqual(plans[4], [])
+  const line = plans[0][0]
+  const poses = positionMarks(line, c => [c.start*30,c.end*30],30)
+  assert.equal(poses.map(p => p.text).join(''), '···ＣＡＭＢＲＩＤＧＥ')
+  const lines = annotationLines('甲。\r\n乙', [{ type:'ruby',start:0,end:5,text:'AB' }])
+  assert.deepEqual(lines.map(l => l.notes[0].chars.join('')), ['Ａ','Ｂ'])
+})
+
+test('editor reflows marked words on quote insertion, deletion, undo and batch rewrap', () => {
+  const { controller, state } = editorFixture()
+  const item = { ...state.data.items[0], text:'看劍橋大學吧', customStyles:{
+    future: true, annotations:[{type:'ruby',start:2,end:4,text:'橋大'}],
+  } }
+  state.data.items = [item]
+  const range = () => state.data.items[0].customStyles.annotations?.map(m => [m.start,m.end])
+  controller.edit('page', [{ ...item, text:'看〝劍橋大學〞吧' }])
+  assert.deepEqual(range(), [[3,5]])
+  controller.editBatch(new Map([['page', [{ ...state.data.items[0], text:'看〝劍橋\n大學〞吧' }]]]))
+  assert.deepEqual(range(), [[3,6]])
+  controller.edit('page', [{ ...state.data.items[0], text:'看〝劍學〞吧' }])
+  assert.deepEqual(state.data.items[0].customStyles, { future:true })
+  controller.undo('page')
+  assert.deepEqual(range(), [[3,6]])
+  controller.undo('page')
+  assert.deepEqual(range(), [[3,5]])
+  controller.undo('page')
+  assert.deepEqual(state.data.items[0], item)
+})

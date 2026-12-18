@@ -160,3 +160,14 @@ test('invalid JSON, nonfinite values, item identities and layout are rejected wi
   await assert.rejects(api.loadOfflineProject(files('{"transMap":{},"unknown":1e999}')), /非有限數字/)
   await assert.rejects(api.loadOfflineProject(files('{bad')), /有效的 JSON/)
 })
+
+test('offline Meo preserves nested custom styles without adding text frames', async () => {
+  const api = harness(), meo = structuredClone(original)
+  const styles = { future: 7, annotations: [{ type: 'ruby', start: 0, end: 2, text: '一' }] }
+  meo.transMap['001.png'][0].customStyles = styles
+  const project = await api.loadOfflineProject(files(meo))
+  const saved = JSON.parse(await project.meoBlob().text())
+  assert.equal(saved.transMap['001.png'].length, 2)
+  const reopened = await api.loadOfflineProject(files(saved))
+  assert.deepEqual(reopened.pages[0].items[0].customStyles, styles)
+})

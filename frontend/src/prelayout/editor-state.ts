@@ -1,3 +1,4 @@
+import { reconcileAnnotations } from './annotations'
 import { body, projectPath, request } from './api'
 import { type Item, type PageData, type Project, uuid } from './types'
 
@@ -114,7 +115,7 @@ export class EditorState {
       state.undo.push(copy(undoSnapshot || state.data.items)); this.trimUndo(id)
     }
     if (group) this.groups.set(id, { key: group, time }); else this.groups.delete(id)
-    this.applyItems(id, items); this.changed(id)
+    this.applyItems(id, reconcileAnnotations(state.data.items, items)); this.changed(id)
   }
   editBatch(changes: ReadonlyMap<string, Item[]>) {
     this.textDraft?.finish()
@@ -129,7 +130,7 @@ export class EditorState {
     for (const page of prepared) {
       this.groups.delete(page.id)
       this.batches.set(page.before, batch); page.state.undo.push(page.before)
-      this.applyItems(page.id, page.items)
+      this.applyItems(page.id, reconcileAnnotations(page.before, page.items))
     }
     // All pages reach the new state before any subscribers observe the batch.
     for (const page of prepared) this.trimUndo(page.id)

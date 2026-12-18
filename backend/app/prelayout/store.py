@@ -22,7 +22,7 @@ from prelayout_core.data import identifier, read_json, validate_items, validate_
 from prelayout_core.characters import validate_character_boxes
 from prelayout_core.preview import compose_inpainted, load_overlay
 from prelayout_core.ocr_export import ocr_translation, validate_ocr_output
-from .text_replacements import replacement, validate_request
+from .text_replacements import replacement, validate_request, remap_annotations
 from .question_records import chronological_records, rebind_imported_records, validate_question_records, validate_records
 from .import_metadata import labelplus_indices, merge_template, preserve_item_information
 from .import_line_breaks import (LINE_BREAK_SUGGESTIONS_VERSION, imported_sources, suggestions_for_page,
@@ -520,6 +520,24 @@ class PrelayoutStore:
             for item in items:
                 change = selected.get(item['_id'])
                 if change:
+                    styles = item.get('customStyles')
+                    styles = styles if isinstance(styles, dict) else {}
+                    marks = styles.get('annotations')
+                    if entry['kind'] == 'apply' and isinstance(marks, list) and marks:
+                        request = record['request']
+                        change['marks_before'] = marks
+                        change['marks_after'] = remap_annotations(
+                            item['text'], request['find'], request['replacement'], marks)
+                    if 'marks_before' in change:
+                        undo = entry['kind'] == 'undo'
+                        updated = change['marks_before' if undo else 'marks_after']
+                        if updated:
+                            styles['annotations'] = updated
+                            item['customStyles'] = styles
+                        else:
+                            styles.pop('annotations', None)
+                            if not styles:
+                                item.pop('customStyles', None)
                     item['text'] = change['after']
             # Also checks the resulting text cap and all existing item constraints.
             items = validate_items(items, page['width'], page['height'])
@@ -583,11 +601,17 @@ class PrelayoutStore:
         states = {}
         root = self.directory(pid)
         for page in project['pages']:
-            states[page['id']] = {item['_id']: item['text'] for item in
-                                  read_json((root / page['state']).read_bytes())['items']}
+            states[page['id']] = {}
+            for item in read_json((root / page['state']).read_bytes())['items']:
+                styles = item.get('customStyles')
+                marks = styles.get('annotations') if isinstance(styles, dict) else None
+                states[page['id']][item['_id']] = (item['text'], marks or [])
         for change in record['changes']:
-            if states.get(change['page_id'], {}).get(change['item_id']) != change['after']:
+            text, marks = states.get(change['page_id'], {}).get(change['item_id'], (None, []))
+            if text != change['after']:
                 raise Conflict('文字已變更或文字框已刪除，無法撤銷整批替換')
+            if marks != change.get('marks_after', []):
+                raise Conflict('標註已變更，無法撤銷整批替換')
         return record['changes']
 
     def latest_text_replacement(self, pid):
