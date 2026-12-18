@@ -1,0 +1,193 @@
+/* Meo PSD ScriptUI. ES3, no external dependencies. */
+function meoUIActions() {
+    var names = [], i = 1, ref, d;
+    while (true) {
+        try {
+            ref = new ActionReference();
+            ref.putIndex(charIDToTypeID('ASet'), i++);
+            d = executeActionGet(ref);
+            names.push(d.getString(charIDToTypeID('Nm  ')));
+        } catch (e) { break; }
+    }
+    return names;
+}
+function meoUIPreferences(opts, save) {
+    var id = stringIDToTypeID('meoPSDQuickUIV1'), d, key, value;
+    try {
+        if (!save) {
+            d = app.getCustomOptions(id);
+            for (key in opts) {
+                if (!opts.hasOwnProperty(key) || !d.hasKey(stringIDToTypeID(key))) continue;
+                if (typeof opts[key] === 'boolean') opts[key] = d.getBoolean(stringIDToTypeID(key));
+                else if (typeof opts[key] === 'number') opts[key] = d.getDouble(stringIDToTypeID(key));
+                else opts[key] = d.getString(stringIDToTypeID(key));
+            }
+        } else {
+            d = new ActionDescriptor();
+            for (key in opts) {
+                if (!opts.hasOwnProperty(key)) continue;
+                value = opts[key];
+                if (typeof value === 'boolean') d.putBoolean(stringIDToTypeID(key), value);
+                else if (typeof value === 'number') d.putDouble(stringIDToTypeID(key), value);
+                else if (typeof value === 'string') d.putString(stringIDToTypeID(key), value);
+            }
+            app.putCustomOptions(id, d, true);
+        }
+    } catch (e) { /* New installs have no saved settings. */ }
+}
+function showMeoUI() {
+    var opts = meoDefaults();
+    meoUIPreferences(opts, false);
+    if (opts.json) {
+        var initialParent = new File(opts.json).parent;
+        if (!opts.source || !new Folder(opts.source).exists) {
+            var initialPSD = new Folder(initialParent.fsName + '/inpainted_psds');
+            opts.mode = initialPSD.exists ? 'psd' : 'image';
+            opts.source = initialPSD.exists ? initialPSD.fsName : initialParent.fsName;
+        }
+        if (!opts.output) opts.output = initialParent.fsName + '/output';
+    }
+    var w = new Window('dialog', 'Meo PSD 快速生成'), result = null, pages = [];
+    w.orientation = 'column'; w.alignChildren = 'fill'; w.spacing = 6; w.margins = 12;
+    function pathRow(parent, label, value, chooseFile) {
+        var row = parent.add('group'); row.alignChildren = ['left', 'center'];
+        var title = row.add('statictext', undefined, label); title.preferredSize.width = 82;
+        var input = row.add('edittext', undefined, value); input.preferredSize.width = 556;
+        var pick = row.add('button', undefined, '…'); pick.preferredSize.width = 36;
+        pick.onClick = function () {
+            var filter = typeof $ !== 'undefined' && /windows/i.test($.os) ? '*.json' : function (candidate) {
+                if (candidate instanceof Folder) return true;
+                var candidateName = candidate.name;
+                try { candidateName = decodeURI(candidateName); } catch (e) {}
+                return /\.json$/i.test(candidateName);
+            };
+            var selected = chooseFile ? File.openDialog('選擇 Meo JSON', filter) : Folder.selectDialog('選擇' + label, input.text ? new Folder(input.text) : undefined);
+            if (selected) { input.text = selected.fsName; if (input.onChange) input.onChange(); }
+        };
+        return {row:row, title:title, input:input};
+    }
+    var json = pathRow(w, 'Meo JSON', opts.json, true);
+    var sourcePanel = w.add('panel', undefined, '來源'); sourcePanel.alignChildren = 'fill'; sourcePanel.margins = 8; sourcePanel.spacing = 3;
+    var modes = sourcePanel.add('group');
+    var psd = modes.add('radiobutton', undefined, '已有 PSD');
+    var image = modes.add('radiobutton', undefined, '圖片＋可選塗白圖');
+    psd.value = opts.mode !== 'image'; image.value = !psd.value;
+    var source = pathRow(sourcePanel, psd.value ? 'PSD 資料夾' : '圖片資料夾', opts.source, false);
+    source.input.preferredSize.width = 528;
+    var overlay = pathRow(sourcePanel, '塗白資料夾', opts.overlay, false); overlay.input.preferredSize.width = 528;
+    var hint = sourcePanel.add('statictext', undefined, '');
+    var output = pathRow(w, '輸出資料夾', opts.output, false);
+    var body = w.add('group'); body.alignChildren = ['fill', 'fill'];
+    var pagePanel = body.add('panel', undefined, '選擇頁面'); pagePanel.alignChildren = 'fill'; pagePanel.margins = 10;
+    var list = pagePanel.add('listbox', undefined, [], {multiselect:true}); list.preferredSize = [215, 205];
+    var pageButtons = pagePanel.add('group');
+    var all = pageButtons.add('button', undefined, '全選'), invert = pageButtons.add('button', undefined, '反選');
+    all.preferredSize.width = 56; invert.preferredSize.width = 56;
+    var reload = pageButtons.add('button', undefined, '重讀'); reload.preferredSize.width = 56;
+    var summary = pagePanel.add('statictext', undefined, '選擇 Meo JSON 後載入頁面'); summary.characters = 26;
+    var styles = body.add('panel', undefined, '文字與輸出'); styles.alignChildren = 'left'; styles.margins = 9; styles.spacing = 3;
+    function check(label, initial) { var c = styles.add('checkbox', undefined, label); c.value = initial; return c; }
+    var center = check('居中對齊', opts.center), meo = check('使用 Meo 文字樣式（含著重號、注釋）', opts.meo);
+    function option(label, enabled, value, suffix) {
+        var row = styles.add('group'), toggle = row.add('checkbox', undefined, label);
+        toggle.preferredSize.width = 124; toggle.value = enabled;
+        var input = row.add('edittext', undefined, String(value)); input.preferredSize.width = 165;
+        if (suffix) row.add('statictext', undefined, suffix);
+        input.enabled = toggle.value; toggle.onClick = function () { input.enabled = toggle.value; };
+        return {toggle:toggle, input:input};
+    }
+    var ppi = option('設定輸出 PPI', opts.ppi > 0, opts.ppi || 72, '');
+    var ot = styles.add('group'), otTitle = ot.add('statictext', undefined, 'OpenType'); otTitle.preferredSize.width = 118;
+    var lig = ot.add('checkbox', undefined, '自由連字'), old = ot.add('checkbox', undefined, '舊樣式'); lig.value = opts.lig; old.value = opts.old;
+    var aaRow = styles.add('group'), aaOn = aaRow.add('checkbox', undefined, '消除鋸齒'); aaOn.preferredSize.width = 124;
+    var aa = aaRow.add('dropdownlist', undefined, ['無', '銳利', '清晰', '強烈', '平滑']); aa.preferredSize.width = 165;
+    var aaValues = ['antiAliasNone', 'antiAliasSharp', 'antiAliasCrisp', 'antiAliasStrong', 'antiAliasSmooth'], ai;
+    aa.selection = 4; for (ai = 0; ai < aaValues.length; ai++) if (opts.aa === aaValues[ai]) aa.selection = ai;
+    aaOn.value = opts.aa !== ''; aa.enabled = aaOn.value; aaOn.onClick = function () { aa.enabled = aaOn.value; };
+    var leading = option('行距', opts.leading > 0, opts.leading || 120, '%');
+    var roman = option('直排直立字符', !!opts.roman, opts.roman || '?!', '');
+    var tcy = option('直排內橫排', !!opts.tcy, opts.tcy || '!!|!?|?!|??', '');
+    var tsume = option('比例間距字符', !!opts.tsume, opts.tsume || '「」', '');
+    var tsRow = styles.add('group'); tsRow.add('statictext', undefined, '比例間距');
+    var percent = tsRow.add('edittext', undefined, String(opts.percent)); percent.characters = 5; tsRow.add('statictext', undefined, '%');
+    var actionRow = w.add('group'); actionRow.add('statictext', undefined, '執行動作組');
+    var actions = meoUIActions(), actionList = actionRow.add('dropdownlist', undefined, ['不執行動作'].concat(actions)); actionList.preferredSize.width = 310; actionList.selection = 0;
+    var mergeHistory = actionRow.add('checkbox', undefined, '合併歷史記錄');
+    mergeHistory.value = opts.history !== false;
+    mergeHistory.helpTip = '每頁排版合併成一次復原。若動作需要回到中間步驟，請取消勾選。';
+    for (ai = 0; ai < actions.length; ai++) if (actions[ai] === opts.action) actionList.selection = ai + 1;
+    w.add('statictext', undefined, '動作依序執行 _start、文字分組同名動作、_end。缺少的動作略過。');
+    var buttons = w.add('group'); buttons.alignment = 'right';
+    var run = buttons.add('button', undefined, '開始生成', {name:'ok'}); buttons.add('button', undefined, '取消', {name:'cancel'});
+    var activeMode = psd.value ? 'psd' : 'image';
+    var cachedPSD = psd.value ? opts.source : '', cachedImage = image.value ? opts.source : '';
+    function sourceVisibility() {
+        source.title.text = psd.value ? 'PSD 資料夾' : '圖片資料夾';
+        overlay.row.visible = image.value;
+        overlay.row.minimumSize = [0, 0];
+        overlay.row.maximumSize = image.value ? [10000, 10000] : [0, 0];
+        hint.text = psd.value ? '保留 PSD 原有圖層及蒙版，另存生成結果。' : '以圖片為底圖，塗白資料夾可留空。';
+        w.layout.layout(true);
+    }
+    function modeChanged(toPSD) {
+        var nextMode = toPSD ? 'psd' : 'image';
+        if (nextMode === activeMode) return;
+        if (activeMode === 'psd') cachedPSD = source.input.text; else cachedImage = source.input.text;
+        activeMode = nextMode; psd.value = toPSD; image.value = !toPSD;
+        source.input.text = toPSD ? cachedPSD : cachedImage;
+        sourceVisibility(); loadPages(false);
+    }
+    function collect() {
+        opts.json = json.input.text; opts.mode = psd.value ? 'psd' : 'image'; opts.source = source.input.text;
+        opts.overlay = image.value ? overlay.input.text : ''; opts.output = output.input.text;
+        opts.center = center.value; opts.meo = meo.value; opts.ppi = ppi.toggle.value ? Number(ppi.input.text) : 0;
+        opts.lig = lig.value; opts.old = old.value; opts.aa = aaOn.value ? aaValues[aa.selection.index] : '';
+        opts.leading = leading.toggle.value ? Number(leading.input.text) : 0;
+        opts.roman = roman.toggle.value ? roman.input.text : ''; opts.tcy = tcy.toggle.value ? tcy.input.text : '';
+        opts.tsume = tsume.toggle.value ? tsume.input.text : ''; opts.percent = Number(percent.text);
+        opts.history = mergeHistory.value;
+        opts.action = actionList.selection.index ? actions[actionList.selection.index - 1] : '';
+    }
+    function loadPages(report) {
+        collect(); list.removeAll(); pages = []; run.enabled = false;
+        if (!opts.json || !opts.source) { summary.text = '選擇 Meo JSON 及來源後載入頁面'; return; }
+        try {
+            pages = meoPages(opts);
+            var i; for (i = 0; i < pages.length; i++) { var item = list.add('item', pages[i].name); item.selected = true; }
+            if (pages.length && list.revealItem) list.revealItem(0);
+            summary.text = '已匹配 ' + pages.length + ' 頁，未匹配 ' + (pages.unmatched ? pages.unmatched.length : 0) + ' 頁'; run.enabled = pages.length > 0;
+        } catch (e) { summary.text = '無法載入頁面'; if (report) alert(String(e)); }
+    }
+    psd.onClick = function () { modeChanged(true); }; image.onClick = function () { modeChanged(false); };
+    json.input.onChange = function () {
+        var f = new File(json.input.text), parent = f.parent;
+        var inferredPSD = new Folder(parent.fsName + '/inpainted_psds');
+        cachedImage = parent.fsName; cachedPSD = inferredPSD.exists ? inferredPSD.fsName : '';
+        if (!inferredPSD.exists) { activeMode = 'image'; psd.value = false; image.value = true; }
+        source.input.text = psd.value ? cachedPSD : cachedImage; output.input.text = parent.fsName + '/output';
+        overlay.input.text = ''; sourceVisibility(); loadPages(true);
+    };
+    source.input.onChange = function () { loadPages(true); }; overlay.input.onChange = function () { loadPages(true); }; reload.onClick = function () { loadPages(true); };
+    all.onClick = function () { var i; for (i = 0; i < list.items.length; i++) list.items[i].selected = true; };
+    invert.onClick = function () { var i; for (i = 0; i < list.items.length; i++) list.items[i].selected = !list.items[i].selected; };
+    run.onClick = function () {
+        collect();
+        if (!opts.output) { alert('請選擇輸出資料夾。'); return; }
+        if ((ppi.toggle.value && !(opts.ppi > 0)) || (leading.toggle.value && !(opts.leading > 0)) || !(opts.percent >= 0 && opts.percent <= 100)) { alert('請檢查 PPI、行距及比例間距數值。'); return; }
+        var selected = [], i; for (i = 0; i < list.items.length; i++) if (list.items[i].selected) selected.push(pages[i]);
+        if (!selected.length) { alert('請選擇至少一頁。'); return; }
+        meoUIPreferences(opts, true); result = {pages:selected, options:opts}; w.close(1);
+    };
+    sourceVisibility(); loadPages(false); w.center(); w.show(); return result;
+}
+function showProgress(total) {
+    var w = new Window('palette', 'Meo PSD 生成中'), api = {cancelled:false};
+    w.orientation = 'column'; w.alignChildren = 'fill'; w.margins = 16;
+    var label = w.add('statictext', undefined, '準備生成'); label.characters = 58;
+    var bar = w.add('progressbar', undefined, 0, Math.max(1, total)); bar.preferredSize = [430, 16];
+    var cancel = w.add('button', undefined, '完成本頁後停止');
+    cancel.onClick = function () { api.cancelled = true; cancel.enabled = false; label.text = '將於本頁完成後停止'; };
+    w.onClose = function () { api.cancelled = true; };
+    api.update = function (index, message) { bar.value = index; label.text = index + '/' + total + '  ' + message; w.update(); };
+    api.close = function () { w.close(); }; w.show(); return api;
+}

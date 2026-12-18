@@ -1,0 +1,13 @@
+{
+  "template": "PS-Script/doc_template/zh.psd",
+  "prototype": "/tmp/meopy-type-prototype.psd",
+  "has_type_layer_factory": false,
+  "public_text_setter": false,
+  "setter_error": "property 'text' of 'TypeLayer' object has no setter",
+  "original_text": "text",
+  "descriptor_text": "直排測試＼ｍ１\r注釋",
+  "engine_text": "text\r",
+  "text_records_agree": false,
+  "photoshop_open_verified": false,
+  "conclusion": "Low-level Txt update leaves EngineData and raster cache unchanged. This prototype is not a usable text generator."
+}

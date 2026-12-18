@@ -1,0 +1,35 @@
+// Read-only inspection of throwaway output; never run installed user actions.
+var file = new File('/tmp/meo-new/reopen.txt');
+file.encoding = 'UTF-8';
+file.open('w');
+var previous=app.documents.length?app.activeDocument:null,dlg=app.displayDialogs,progress=null;
+try {
+    app.displayDialogs=DialogModes.NO;
+    var sets=meoUIActions(),count=0;
+    for(var i=0;i<sets.length;i++){
+        var names=actionNames(sets[i]);
+        for(var k in names) if(names.hasOwnProperty(k)) count++;
+    }
+    file.writeln('sets '+sets.length+' actions '+count);
+    var test = meoOpen(new File('/tmp/meo-new/chapter/9.psd'));
+    try {
+        var n=0;
+        for(var g=0;g<test.doc.layerSets.length;g++) {
+            var layers=test.doc.layerSets[g].artLayers;
+            for(var j=0;j<layers.length;j++) if(layers[j].kind===LayerKind.TEXT) n++;
+        }
+        file.writeln('reopened 9.psd '+n);
+    } finally { if(test.owned) test.doc.close(SaveOptions.DONOTSAVECHANGES); }
+    var o=meoDefaults();
+    o.json='/tmp/meo-fixture/input.json';o.source='/tmp/meo-fixture/inpainted_psds';o.output='/tmp/meo-new/check';
+    o.replace=true;o.lig=false;o.old=true;o.aa='antiAliasSmooth';
+    progress=showProgress(1);
+    var result=meoRun([meoPages(o)[0]],o,progress);
+    file.writeln('progress check '+result[0].count+' '+result[0].error);
+} catch(e) {file.writeln('ERROR '+e+' '+e.line);}
+finally {
+    if(progress) progress.close();
+    app.displayDialogs=dlg;
+    if(previous) app.activeDocument=previous;
+    file.close();
+}

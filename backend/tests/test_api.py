@@ -22,6 +22,10 @@ def test_health_and_built_frontend_are_served() -> None:
         page = client.get("/")
         assert page.status_code == 200
         assert "漫畫去字工作台" in page.text
+        script = client.get("/downloads/MeoPSD.jsx")
+        assert script.status_code == 200
+        assert script.content.startswith(b"#target photoshop")
+        assert "合併歷史記錄" in script.text
 
 
 def test_mismatched_upload_is_rejected_before_queueing() -> None:

@@ -130,7 +130,7 @@ function PrelayoutContent({ onExit, onReadyToLeave, themeToggle }: WorkbenchProp
     <header className="pl-home-header"><div><span className="pl-kicker">LETTERING STUDIO</span><h1>漫畫預排版</h1><p>匯入譯文，在連續漫畫頁上調整文字與樣式。</p></div><Space wrap>
       {themeToggle}
       <Button onClick={onExit}>返回圖片修復</Button>
-      <Button href="/downloads/LabelPlus_Ps_Script_ZS-1.8.0.zip" download="LabelPlus_Ps_Script_ZS-1.8.0.zip">配套PS腳本</Button>
+      <Button href="/downloads/MeoPSD.jsx" download="MeoPSD.jsx">配套PS腳本</Button>
       <label className="pl-file">匯入預排版項目<input type="file" accept=".zip" disabled={busy} onChange={e => {
         const file = e.target.files?.[0]; e.target.value = ''; if (!file) return
         void action(async () => { const data = new FormData(); data.append('archive', file); setCurrent(await request<Project>(`${base}/projects/import`, { method: 'POST', body: data })) })
@@ -771,7 +771,7 @@ function Workspace({ project: initial, nextProject, onOpenNext, promptDetection,
           <Button size="small" onClick={() => void execute(async () => { await controller.flush() })}>保存</Button>
           <Popover open={toolsMenu === 'help'} onOpenChange={open => setToolsMenu(open ? 'help' : null)} trigger="click" placement="bottomRight" title="說明與工具" content={<div className="pl-menu-actions">
             <Button size="small" onClick={() => { setToolsMenu(null); setShortcutOpen(true) }}>快捷鍵</Button>
-            <Button size="small" href="/downloads/LabelPlus_Ps_Script_ZS-1.8.0.zip" download="LabelPlus_Ps_Script_ZS-1.8.0.zip">下載 Photoshop 腳本</Button>
+            <Button size="small" href="/downloads/MeoPSD.jsx" download="MeoPSD.jsx">下載 Photoshop 腳本</Button>
           </div>}><Button size="small">說明與工具 ▾</Button></Popover>
           <Checkbox checked={showService} onChange={e => setShowService(e.target.checked)}>服務狀態</Checkbox>
         </Space>

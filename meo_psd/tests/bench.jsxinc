@@ -1,0 +1,38 @@
+var base="/tmp/meo-fixture", out="/tmp/meo-new", logFile=new File(out+"/timing.tsv");
+function logline(arr) {
+    logFile.encoding="UTF-8";
+    if (!logFile.open("a")) throw Error("log");
+    logFile.writeln(arr.join("\t")); logFile.close();
+}
+function inspect(doc,page,row) {
+    for (var i=0;i<doc.layerSets.length;i++) {
+        var set=doc.layerSets[i];
+        for(var j=0;j<set.artLayers.length;j++) {
+            var l=set.artLayers[j];
+            if(l.kind !== LayerKind.TEXT) continue;
+            var c=getTextLayerCenter(doc,l), t=l.textItem;
+            logline(["text",page.name,set.name,t.contents.replace(/\r/g,"|"),t.font,t.size.as("pt"),t.direction,c.x,c.y,t.color.rgb.hexValue]);
+        }
+    }
+}
+function bench(mode,folder,history,which) {
+    var o=meoDefaults();
+    o.mode=mode; o.history=history; o.replace=true;
+    o.json=base+"/input.json"; o.source=mode==="psd"?base+"/inpainted_psds":base;
+    o.output=out+"/"+folder;
+    var all=meoPages(o), pages=[];
+    for(var i=0;i<all.length;i++) if (!which || which.test(all[i].stem)) pages.push(all[i]);
+    var rows=meoRun(pages,o,null,which ? inspect : null);
+    for(i=0;i<rows.length;i++) {
+        var r=rows[i];
+        logline([folder,r.name,r.count,r.open,r.text,r.save,r.error]);
+    }
+    if(rows.length && rows[0].error) throw Error(rows[0].error);
+}
+try {
+    logline(["start",new Date()]);
+    bench("psd","fast",true,/^(2|9|20)$/);
+    bench("psd","plain",false,/^(2|9|20)$/);
+    bench("image","image",true,/^1$/);
+    logline(["done"]);
+} catch(e) {logline(["error",String(e),e.line]);}

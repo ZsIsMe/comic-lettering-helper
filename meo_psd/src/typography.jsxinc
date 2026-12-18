@@ -1,0 +1,221 @@
+// Adapted from LabelPlus PS-Script (GPL-2.0), annotations.ts and importer.ts.
+function normalizedAnnotationInput(text, custom) {
+    var normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    if (text.indexOf('\r\n') < 0 || !custom || !(custom.annotations instanceof Array))
+        return { text: normalized.replace(/\n/g, '\r'), custom: custom };
+    var copy = {};
+    for (var key in custom)
+        if (custom.hasOwnProperty(key))
+            copy[key] = custom[key];
+    copy.annotations = [];
+    for (var i = 0; i < custom.annotations.length; i++) {
+        var mark = custom.annotations[i];
+        if (!mark || typeof mark.start !== 'number' || typeof mark.end !== 'number')
+            continue;
+        copy.annotations.push({ type: mark.type, text: mark.text,
+            start: text.slice(0, mark.start).replace(/\r\n/g, '\n').length,
+            end: text.slice(0, mark.end).replace(/\r\n/g, '\n').length });
+    }
+    return { text: normalized.replace(/\n/g, '\r'), custom: copy };
+}
+var annotationEligible = function (c) { return !!c && !/[\s\u0000-\u00ff\u2000-\u206f\u3000-\u303f\uff00-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65\ud800-\udfff]/.test(c); };
+function annotationFullWidth(text) { return text.replace(/[!-~]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 0xfee0); }); }
+// Returns a text/style plan. Coordinates and rotation remain the existing
+// importer's responsibility. Source offsets refer to the original UTF-16 text.
+function annotationPlan(text, custom) {
+    if (!custom || !(custom.annotations instanceof Array))
+        return null;
+    var marks = [];
+    for (var mi = 0; mi < custom.annotations.length; mi++) {
+        var a = custom.annotations[mi];
+        if (a && (a.type === 'emphasis' || a.type === 'ruby') && isFinite(a.start) && isFinite(a.end)
+            && Math.floor(a.start) === a.start && Math.floor(a.end) === a.end && a.start >= 0 && a.start < a.end && a.end <= text.length
+            && (a.type !== 'ruby' || (typeof a.text === 'string' && !!a.text.replace(/\s/g, ''))))
+            marks.push(a);
+    }
+    if (!marks.length)
+        return null;
+    marks.sort(function (a, b) { return a.start - b.start || (a.type === b.type ? 0 : a.type === "ruby" ? -1 : 1); });
+    var lines = text.split('\r'), starts = [], offset = 0;
+    for (var i = 0; i < lines.length; i++) {
+        starts.push(offset);
+        offset += lines[i].length + 1;
+    }
+    var extras = [], any = false;
+    for (var line = 0; line < lines.length; line++) {
+        var tracks = [];
+        for (var mi = 0; mi < marks.length; mi++) {
+            var m = marks[mi], from = Math.max(starts[line], m.start), to = Math.min(starts[line] + lines[line].length, m.end);
+            var chars = [];
+            for (var i = from; i < to; i++)
+                if (annotationEligible(text.charAt(i)))
+                    chars.push(i);
+            if (!chars.length)
+                continue;
+            var track = [];
+            var widthBefore = 0;
+            for (var i = starts[line]; i < chars[0]; i++)
+                widthBefore += /[\u0000-\u00ff]/.test(text.charAt(i)) ? 500 : 1000;
+            if (m.type === 'emphasis') {
+                var previous = chars[0];
+                for (var i = 0; i < chars.length; i++) {
+                    if (chars[i] > previous)
+                        track.push({ text: ' ', source: chars[i], tracking: (chars[i] - previous) * 1000 - 250 });
+                    track.push({ text: '\u00b7', source: chars[i], font: 'AdobeFanHeitiStd-Bold' });
+                    previous = chars[i] + 1;
+                }
+            }
+            else {
+                var all = 0, preceding = 0;
+                for (var i = m.start; i < m.end; i++)
+                    if (annotationEligible(text.charAt(i))) {
+                        all++;
+                        if (i < chars[0])
+                            preceding++;
+                    }
+                var full = annotationFullWidth(m.text || '').replace(/\s/g, '');
+                var begin = Math.round(full.length * preceding / all), end = Math.round(full.length * (preceding + chars.length) / all);
+                var note = full.slice(begin, end);
+                if (!note)
+                    continue;
+                var shrink = 2.5 + .33 * note.length / chars.length;
+                var space = (1000 * chars.length - 1000 / shrink * note.length) / (note.length + 1);
+                track.push({ text: ' ', source: chars[0], tracking: space - 250 });
+                for (var i = 0; i < note.length; i++)
+                    track.push({ text: note.charAt(i), source: chars[0], scale: 100 / shrink, tracking: space * shrink });
+            }
+            // Pack non-overlapping marks into one added line, as the original
+            // script does. Overlapping dot/ruby spans occupy successive lines.
+            var used = false;
+            for (var ti = 0; ti < tracks.length; ti++) {
+                var tail = tracks[ti][tracks[ti].length - 1];
+                var advance = tail.advance || 0;
+                if (widthBefore >= advance) {
+                    if (widthBefore > advance)
+                        tracks[ti].push({ text: ' ', source: chars[0], tracking: widthBefore - advance - 250 });
+                    for (var ci = 0; ci < track.length; ci++)
+                        tracks[ti].push(track[ci]);
+                    tracks[ti][tracks[ti].length - 1].advance = widthBefore + chars.length * 1000;
+                    used = true;
+                    break;
+                }
+            }
+            if (!used) {
+                if (widthBefore)
+                    track.unshift({ text: ' ', source: chars[0], tracking: widthBefore - 250 });
+                track[track.length - 1].advance = widthBefore + chars.length * 1000;
+                tracks.push(track);
+            }
+            any = true;
+        }
+        extras.push(tracks);
+    }
+    if (!any)
+        return null;
+    var result = [];
+    for (var line = 0; line < lines.length; line++) {
+        // Each annotation is an additional editable row/column in the same layer.
+        for (var t = 0; t < extras[line].length; t++) {
+            var track = extras[line][t];
+            for (var j = 0; j < track.length; j++) {
+                track[j].leading = .7 * .9;
+                result.push(track[j]);
+            }
+            result.push({ text: '\r', source: starts[line], leading: .7 * .9 });
+        }
+        for (var j = 0; j < lines[line].length; j++) {
+            var ch = { text: lines[line].charAt(j), source: starts[line] + j };
+            if (extras[line].length || (line + 1 < lines.length && extras[line + 1].length))
+                ch.leading = .7 / .9;
+            result.push(ch);
+        }
+        if (line + 1 < lines.length)
+            result.push({ text: '\r', source: starts[line] + lines[line].length,
+                leading: extras[line + 1].length ? .7 / .9 : undefined });
+    }
+    return result;
+}
+function getTextLayerCenter(doc, layer, isActive) {
+    if (layer.kind !== LayerKind.TEXT) {
+        // A user action may have rasterized the text.
+        var b = layer.bounds;
+        return { x: (b[0].as("px") + b[2].as("px")) / 2,
+            y: (b[1].as("px") + b[3].as("px")) / 2 };
+    }
+    if (!isActive) { app.activeDocument = doc; doc.activeLayer = layer; }
+    var s2t = function (s) { return app.stringIDToTypeID(s); };
+    var ref = new ActionReference();
+    ref.putProperty(s2t("property"), s2t("textKey"));
+    ref.putEnumerated(s2t("layer"), s2t("ordinal"), s2t("targetEnum"));
+    var text = app.executeActionGet(ref).getObjectValue(s2t("textKey"));
+    var box = text.getObjectValue(s2t("boundingBox"));
+    var scale = doc.resolution / 72; // text boundingBox is in points
+    var x = (box.getUnitDoubleValue(s2t("left")) + box.getUnitDoubleValue(s2t("right"))) * scale / 2;
+    var y = (box.getUnitDoubleValue(s2t("top")) + box.getUnitDoubleValue(s2t("bottom"))) * scale / 2;
+    var xx = 1, xy = 0, yx = 0, yy = 1;
+    if (text.hasKey(s2t("transform"))) {
+        var transform = text.getObjectValue(s2t("transform"));
+        xx = transform.getDouble(s2t("xx"));
+        xy = transform.getDouble(s2t("xy"));
+        yx = transform.getDouble(s2t("yx"));
+        yy = transform.getDouble(s2t("yy"));
+    }
+    // position is the document-space text origin and already includes translation.
+    var origin = layer.textItem.position;
+    return { x: origin[0].as("px") + xx * x + yx * y,
+        y: origin[1].as("px") + xy * x + yy * y };
+}
+function parseHexColor(hex) {
+    if (!hex)
+        return null;
+    var h = hex.replace(/^#/, "").replace(/^ *| *$/g, "");
+    // 支援 3 位簡寫
+    if (h.length === 3) {
+        h = h.charAt(0) + h.charAt(0) + h.charAt(1) + h.charAt(1) + h.charAt(2) + h.charAt(2);
+    }
+    if (h.length !== 6 || /[^0-9a-fA-F]/.test(h)) {
+        return null;
+    }
+    var c = new SolidColor();
+    c.rgb.hexValue = h;
+    return c;
+}
+// 為當前圖層套用「描邊」圖層樣式（透過 ActionDescriptor）
+// 注意：因 ExtendScript 的 TextItem 沒有描邊屬性，必須用 Layer Style 實現
+function applyStrokeLayerStyle(strokeColor, strokeWeightPx) {
+    var color = parseHexColor(strokeColor);
+    if (!color) {
+        throw new Error("applyStrokeLayerStyle: invalid stroke color " + strokeColor);
+        return;
+    }
+    try {
+        var cTID = function (s) { return app.charIDToTypeID(s); };
+        var ref = new ActionReference();
+        ref.putProperty(cTID("Prpr"), cTID("Lefx"));
+        ref.putEnumerated(cTID("Lyr "), cTID("Ordn"), cTID("Trgt"));
+        var lefx = new ActionDescriptor();
+        var scl = new ActionDescriptor();
+        scl.putUnitDouble(cTID("Scl "), cTID("#Prc"), 100);
+        lefx.putObject(cTID("Scl "), cTID("Scl "), scl);
+        var frfx = new ActionDescriptor();
+        frfx.putBoolean(cTID("enab"), true);
+        frfx.putEnumerated(cTID("Styl"), cTID("FStl"), cTID("OutF")); // 位置：外側
+        frfx.putEnumerated(cTID("PntT"), cTID("FrFl"), cTID("SClr")); // 填充：純色
+        frfx.putEnumerated(cTID("Md  "), cTID("BlnM"), cTID("Nrml")); // 混合模式：正常
+        frfx.putUnitDouble(cTID("Opct"), cTID("#Prc"), 100);
+        frfx.putUnitDouble(cTID("Sz  "), cTID("#Pxl"), strokeWeightPx);
+        var clr = new ActionDescriptor();
+        clr.putDouble(cTID("Rd  "), color.rgb.red);
+        clr.putDouble(cTID("Grn "), color.rgb.green);
+        clr.putDouble(cTID("Bl  "), color.rgb.blue);
+        frfx.putObject(cTID("Clr "), cTID("RGBC"), clr);
+        lefx.putObject(cTID("FrFX"), cTID("FrFX"), frfx);
+        var desc = new ActionDescriptor();
+        desc.putReference(cTID("null"), ref);
+        desc.putObject(cTID("T   "), cTID("Lefx"), lefx);
+        app.executeAction(cTID("setd"), desc, DialogModes.NO);
+    }
+    catch (e) {
+        throw new Error("applyStrokeLayerStyle failed: " + e.toString());
+    }
+}

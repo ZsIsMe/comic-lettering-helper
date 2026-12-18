@@ -65,3 +65,19 @@ test('changing family keeps an existing style when possible, otherwise chooses a
   assert.equal(familyFace(fontFamilies([face('Only-M', 'Medium')])[0]).postscriptName, 'Only-M')
   assert.equal(fontFamilies([face('TC-R', 'Regular')])[0].label, 'PingFang TC')
 })
+
+test('熱情布丁體 uses its Photoshop ID and can load the Mac face', async () => {
+  const mac = { family: 'DFPPuDing-B5', fullName: 'DFPPuDing-B5', style: 'Regular', postscriptName: 'DFPuDing-UB-HKP-BF' }
+  const ps = 'JOJOHOTPuDingXB-v1.0'
+  assert.equal(normalizeFonts([mac])[0].postscriptName, mac.postscriptName)
+  assert.equal(normalizeFonts([{ ...mac, localizedFamily: '熱情布丁體v1.0' }])[0].postscriptName, ps)
+  const faces = []
+  global.document = { fonts: { add: face => faces.push(face) } }
+  global.FontFace = class {
+    constructor(family, source) { this.family = family; this.source = source }
+    async load() { return this }
+  }
+  await loadLocalFont(ps)
+  assert.equal(faces[0].family, localFontAlias(ps))
+  assert.equal(faces[0].source, 'local("JOJOHOTPuDingXB-v1.0"), local("熱情布丁體v1.0"), local("DFPuDing-UB-HKP-BF")')
+})

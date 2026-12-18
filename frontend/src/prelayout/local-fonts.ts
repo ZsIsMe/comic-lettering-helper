@@ -13,6 +13,9 @@ export function itemFontFamily(value: unknown): string | undefined {
   const name = fontName(value)
   return name ? `"${localFontAlias(name)}",${fallbackFontFamily}` : undefined
 }
+// 熱情布丁體v1.0_fix.ttf has different nameID 6 values for CoreText and Photoshop.
+const puddingPS = 'JOJOHOTPuDingXB-v1.0'
+const puddingMac = 'DFPuDing-UB-HKP-BF'
 const loaded = new Map<string, Promise<void>>()
 const failed = new Set<string>()
 export function loadLocalFont(value: unknown, retry = false): Promise<void> {
@@ -22,7 +25,8 @@ export function loadLocalFont(value: unknown, retry = false): Promise<void> {
   const existing = loaded.get(name)
   if (existing) return existing
   const pending = (async () => {
-    const face = new FontFace(localFontAlias(name), `local(${JSON.stringify(name)})`)
+    const names = name === puddingPS ? [name, '熱情布丁體v1.0', puddingMac] : [name]
+    const face = new FontFace(localFontAlias(name), names.map(n => `local(${JSON.stringify(n)})`).join(', '))
     try { await face.load() } catch (error) { failed.add(name); throw error }
     document.fonts.add(face)
   })()
@@ -36,7 +40,10 @@ export async function browserFonts(): Promise<LocalFont[]> {
   return query.call(window)
 }
 export function normalizeFonts(fonts: LocalFont[]): LocalFont[] {
-  return [...new Map(fonts.filter(font => fontName(font.postscriptName)).map(font => [font.postscriptName, font])).values()]
+  const normalized = fonts.map(font =>
+    font.postscriptName === puddingMac && font.localizedFamily === '熱情布丁體v1.0'
+      ? { ...font, postscriptName: puddingPS } : font)
+  return [...new Map(normalized.filter(font => fontName(font.postscriptName)).map(font => [font.postscriptName, font])).values()]
     .sort((a, b) => a.fullName.localeCompare(b.fullName, 'zh-Hant'))
 }
 

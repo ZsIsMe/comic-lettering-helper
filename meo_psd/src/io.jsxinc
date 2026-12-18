@@ -1,0 +1,124 @@
+/* Strict ES3 JSON reader and non-recursive Meo/source matching. */
+function meoDefaults() {
+    return {json:'', mode:'psd', source:'', overlay:'', output:'', center:true, meo:true, history:true,
+        ppi:72, lig:true, old:false, aa:'', leading:120, roman:'?!',
+        tcy:'!!|!?|?!|??', tsume:'「」', percent:80, action:''};
+}
+function meoParseJSON(source) {
+    var at = 0, length = source.length;
+    if (source.charCodeAt(0) === 0xFEFF) at++;
+    function fail() { throw new Error('JSON 格式錯誤，字元位置 ' + at); }
+    function space() { while (at < length && /[\x20\t\r\n]/.test(source.charAt(at))) at++; }
+    function string() {
+        var out = '', ch, code, h;
+        if (source.charAt(at++) !== '"') fail();
+        while (at < length) {
+            ch = source.charAt(at++);
+            if (ch === '"') return out;
+            if (ch === '\\') {
+                ch = source.charAt(at++);
+                if (ch === '"' || ch === '\\' || ch === '/') out += ch;
+                else if (ch === 'b') out += '\b';
+                else if (ch === 'f') out += '\f';
+                else if (ch === 'n') out += '\n';
+                else if (ch === 'r') out += '\r';
+                else if (ch === 't') out += '\t';
+                else if (ch === 'u') {
+                    h = source.substr(at, 4); if (!/^[0-9a-fA-F]{4}$/.test(h)) fail();
+                    out += String.fromCharCode(parseInt(h, 16)); at += 4;
+                } else fail();
+            } else { if (ch.charCodeAt(0) < 32) fail(); out += ch; }
+        }
+        fail();
+    }
+    function value(depth) {
+        if (depth > 128) throw new Error('JSON 層數超過 128。');
+        space(); var ch = source.charAt(at), out, key, match;
+        if (ch === '"') return string();
+        if (ch === '{') {
+            at++; out = {}; space(); if (source.charAt(at) === '}') { at++; return out; }
+            while (at < length) {
+                space(); if (source.charAt(at) !== '"') fail(); key = string();
+                if (key === '__proto__' || Object.prototype.hasOwnProperty.call(out, key)) throw new Error('JSON 含重複或不支援的鍵名 ' + key);
+                space(); if (source.charAt(at++) !== ':') fail(); out[key] = value(depth + 1);
+                space(); ch = source.charAt(at++); if (ch === '}') return out; if (ch !== ',') fail();
+            }
+            fail();
+        }
+        if (ch === '[') {
+            at++; out = []; space(); if (source.charAt(at) === ']') { at++; return out; }
+            while (at < length) {
+                out.push(value(depth + 1)); space(); ch = source.charAt(at++);
+                if (ch === ']') return out; if (ch !== ',') fail();
+            }
+            fail();
+        }
+        if (source.substr(at, 4) === 'true') { at += 4; return true; }
+        if (source.substr(at, 5) === 'false') { at += 5; return false; }
+        if (source.substr(at, 4) === 'null') { at += 4; return null; }
+        match = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/.exec(source.substring(at));
+        if (match) { at += match[0].length; out = Number(match[0]); if (!isFinite(out)) fail(); return out; }
+        fail();
+    }
+    var result = value(0); space(); if (at !== length) fail(); return result;
+}
+function readMeoJSON(file) {
+    var f = file instanceof File ? file : new File(file), contents;
+    f.encoding = 'UTF-8';
+    if (!f.open('r')) throw new Error('無法開啟 Meo JSON。' + f.fsName);
+    try { contents = f.read(); if (f.error) throw new Error('無法讀取 Meo JSON。' + f.error); }
+    finally { f.close(); }
+    var data = meoParseJSON(contents);
+    if (!data || !data.transMap || typeof data.transMap !== 'object' || data.transMap instanceof Array || !(data.groupList instanceof Array)) throw new Error('檔案缺少 Meo transMap 或 groupList。');
+    return data;
+}
+function meoStem(name) { return String(name).replace(/\.[^.]*$/, '').toLowerCase(); }
+function meoNaturalCompare(a, b) {
+    var x = a.toLowerCase().match(/\d+|\D+/g) || [], y = b.toLowerCase().match(/\d+|\D+/g) || [], i, left, right;
+    for (i = 0; i < x.length && i < y.length; i++) {
+        left = x[i]; right = y[i];
+        if (left === right) continue;
+        if (/^\d+$/.test(left) && /^\d+$/.test(right) && Number(left) !== Number(right)) return Number(left) - Number(right);
+        return left < right ? -1 : 1;
+    }
+    return x.length - y.length || (a < b ? -1 : a > b ? 1 : 0);
+}
+function meoSourceIndex(path, mode) {
+    var folder = new Folder(path), files, result = {}, i, f, key, name;
+    if (!folder.exists) throw new Error('來源資料夾不存在。' + path);
+    files = folder.getFiles();
+    for (i = 0; i < files.length; i++) {
+        f = files[i]; if (!(f instanceof File)) continue;
+        try { name = decodeURI(f.name); } catch (decodeError) { name = f.name; }
+        if (mode === 'psd' ? !/\.psd$/i.test(name) : !/\.(jpg|jpeg|png|tif|tiff|bmp)$/i.test(name)) continue;
+        key = '$' + meoStem(name);
+        if (!result[key]) result[key] = [];
+        result[key].push(f);
+    }
+    return result;
+}
+function meoPages(opts) {
+    var data = readMeoJSON(opts.json), source = meoSourceIndex(opts.source, opts.mode), overlay = null;
+    if (opts.mode !== 'psd' && opts.mode !== 'image') throw new Error('請選擇 PSD 或圖片來源。');
+    if (opts.mode === 'image' && opts.overlay) overlay = meoSourceIndex(opts.overlay, 'image');
+    var pages = [], seen = {}, name, key, labels, matches, overlayMatches, i;
+    pages.unmatched = [];
+    for (name in data.transMap) {
+        if (!Object.prototype.hasOwnProperty.call(data.transMap, name)) continue;
+        if (name.indexOf("/")>=0 || name.indexOf("\\")>=0 || !name || name === '.' || name === '..') throw new Error('Meo 頁名須為單層檔名。' + name);
+        key = '$' + meoStem(name);
+        if (seen[key]) throw new Error('Meo 含相同主檔名，無法確定對應頁面。' + name);
+        seen[key] = true;
+        matches = source[key]; if (!matches) { pages.unmatched.push(name); continue; }
+        if (matches.length !== 1) throw new Error('來源含多個同名候選檔，請先排除歧義。' + name);
+        overlayMatches = overlay ? overlay[key] : null;
+        if (overlayMatches && overlayMatches.length !== 1) throw new Error('塗白來源含多個同名候選檔。' + name);
+        if (!(data.transMap[name] instanceof Array)) throw new Error('Meo 頁面文字須為陣列。' + name);
+        labels = data.transMap[name].slice(0);
+        labels.sort(function (a, b) { return Number(a.index || 0) - Number(b.index || 0); });
+        pages.push({name:name, stem:name.replace(/\.[^.]*$/, ''), file:matches[0], overlay:overlayMatches ? overlayMatches[0] : null, labels:labels, groups:data.groupList});
+    }
+    pages.sort(function (a, b) { return meoNaturalCompare(a.name, b.name); });
+    if (!pages.length) throw new Error('來源資料夾沒有與 Meo 匹配的頁面。');
+    return pages;
+}

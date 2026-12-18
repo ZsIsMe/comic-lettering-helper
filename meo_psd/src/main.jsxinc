@@ -1,0 +1,26 @@
+function main() {
+    var job = showMeoUI();
+    if (!job) return;
+    var o = job.options, pages = job.pages, i, existing=0;
+    for(i=0;i<pages.length;i++) if(meoTarget(pages[i],o).exists) existing++;
+    if (existing) {
+        if (!confirm("輸出資料夾已有 "+existing+" 份同名 PSD。覆蓋這些輸出檔案？",true)) return;
+        o.replace = true;
+    }
+    var progress=showProgress(pages.length), rows, start=+new Date();
+    try { rows=meoRun(pages,o,progress); }
+    finally { progress.close(); }
+    var count=0, failed=[], times=["頁面\t文字框\t開檔ms\t排版ms\t存檔ms\t錯誤"];
+    for(i=0;i<rows.length;i++) {
+        var r=rows[i];
+        if (r.error) failed.push(r.name+"  "+r.error);
+        else count+=r.count;
+        times.push([r.name,r.count,r.open,r.text,r.save,r.error].join("\t"));
+    }
+    var report = new File(o.output+"/Meo-"+start+".tsv");
+    report.encoding = "UTF-8";
+    if (report.open("w")) { report.write("\uFEFF"+times.join("\n")); report.close(); }
+    alert("已生成 "+(rows.length-failed.length)+" / "+pages.length+" 頁，共 "+count+" 框，用時 "+((+new Date()-start)/1000).toFixed(1)+" 秒。"+
+        "\n"+o.output+(failed.length ? "\n失敗 "+failed.length+" 頁\n"+failed.slice(0,4).join("\n") : ""));
+}
+try { main(); } catch(e) { alert("Meo PSD 生成失敗\n"+String(e)+"\n行號 "+e.line); }

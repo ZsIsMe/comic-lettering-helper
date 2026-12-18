@@ -65,10 +65,7 @@ const letteringSteps = [
   ['查看初步排版', '匯入後即可看到譯文已套上位置、字級與樣式的初步排版，之後可再微調。', 'images/usage-prelayout-result.png', '匯入譯文後的初步排版與原稿對照', 'stack'],
   ['調整文字框', '點選文字後，可左右拖曳調整位置；畫面上的＋／－與旋轉鈕，或快捷鍵，都能改字級與方向。右側可修改文字內容、顏色，並加上描邊。', 'images/usage-prelayout-edit.png', '選中文字框後，可拖曳位置並在右側修改內容、顏色與描邊', 'stack'],
   ['下載 Meo.json 與腳本', '全部調整完成後，下載 Meo.json 與配套 PS 腳本，並把 Meo.json 放到原圖資料夾中。', 'images/usage-prelayout-export.png', '工具列上的匯出 Meo.json 與配套 PS 腳本入口', 'compact'],
-  ['在 Photoshop 生成 PSD', '將配套腳本壓縮包解壓。開啟 Photoshop，選擇「檔案 → 指令碼 → 瀏覽」，執行解壓後的 LabelPlus_Ps_Script_ZS.jsx。在「Meo格式文本」選取已放到原圖資料夾的 Meo.json；塗白文件夾請選擇已經完成去字修復的圖片。執行後即可依先前排版生成 PSD。', [
-    ['images/usage-prelayout-ps.png', 'LabelPlus PS 腳本視窗中選擇 Meo.json'],
-    ['images/usage-prelayout-ps-clean.png', '塗白文件夾需選擇已完成去字修復的圖片'],
-  ], null, 'stack'],
+  ['在 Photoshop 生成 PSD', '開啟 Photoshop，選擇「檔案 → 指令碼 → 瀏覽」，直接執行下載的 MeoPSD.jsx。選取 Meo.json，再選「已有 PSD」或「圖片＋可選塗白圖」。按「開始生成」後，預設會將 PSD 存入 Meo.json 旁的 output 資料夾。'],
 ]
 
 const edgeWhiteSteps = [

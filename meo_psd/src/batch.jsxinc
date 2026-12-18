@@ -1,0 +1,176 @@
+// Never edit a source document, including a source already open in the user's session.
+function meoOpen(file) {
+    var path = file.fsName.toLowerCase(), i, doc;
+    for (i=0; i<app.documents.length; i++) {
+        doc = app.documents[i];
+        try { if (doc.fullName.fsName.toLowerCase() === path) return {doc:doc,owned:false}; }
+        catch (unsaved) {}
+    }
+    var count = app.documents.length;
+    doc = app.open(file);
+    return {doc:doc,owned:app.documents.length>count};
+}
+function meoWorkspace(page,o) {
+    var src = meoOpen(page.file), doc, overlay;
+    try { doc = src.doc.duplicate(page.stem, false); }
+    finally { if (src.owned) src.doc.close(SaveOptions.DONOTSAVECHANGES); }
+    try {
+        app.activeDocument = doc;
+        if (o.mode === "image") {
+            if (doc.mode !== DocumentMode.RGB) doc.changeMode(ChangeMode.RGB);
+            doc.activeLayer.name = "bg";
+            if (page.overlay) {
+                overlay = meoOpen(page.overlay);
+                try {
+                    app.activeDocument = overlay.doc;
+                    if (overlay.doc.width.as("px") !== doc.width.as("px") || overlay.doc.height.as("px") !== doc.height.as("px"))
+                        throw Error("塗白圖尺寸不符");
+                    var layer = overlay.doc.activeLayer.duplicate(doc,ElementPlacement.PLACEATBEGINNING);
+                    app.activeDocument = doc;
+                    layer.name = "overlay-manual";
+                } finally { if (overlay.owned) overlay.doc.close(SaveOptions.DONOTSAVECHANGES); }
+                app.activeDocument = doc;
+            }
+        }
+        if (o.ppi && Math.abs(doc.resolution-o.ppi)>.001)
+            doc.resizeImage(undefined,undefined,o.ppi,ResampleMethod.NONE);
+        return doc;
+    } catch(e) { doc.close(SaveOptions.DONOTSAVECHANGES); throw e; }
+}
+function actionNames(setName) {
+    var names = {}, i, j, r, d;
+    if (!setName) return names;
+    for(i=1; ; i++) {
+        r = new ActionReference();
+        r.putIndex(app.charIDToTypeID("ASet"),i);
+        try { d = app.executeActionGet(r); } catch(end) { throw Error("找不到動作組 " + setName); }
+        if (d.getString(app.charIDToTypeID("Nm  ")) !== setName) continue;
+        var count = d.getInteger(app.charIDToTypeID("NmbC"));
+        for(j=1;j<=count;j++) {
+            r = new ActionReference();
+            r.putIndex(app.charIDToTypeID("Actn"),j);
+            r.putIndex(app.charIDToTypeID("ASet"),i);
+            names["$"+app.executeActionGet(r).getString(app.charIDToTypeID("Nm  "))] = true;
+        }
+        return names;
+    }
+}
+function renderPage(doc,page,o,actions) {
+    function action(name,whole) {
+        if (!actions["$"+name]) return;
+        if (whole) doc.activeLayer = doc.layers[doc.layers.length-1];
+        app.doAction(name,o.action);
+        if (app.activeDocument !== doc) throw Error("動作切換了工作文件 " + name);
+    }
+    var groups = {}, i, label, group, layer, frame, bucket, last, count=0;
+    var used = {};
+    for(i=0;i<page.labels.length;i++) if (page.labels[i].text) used["$"+page.labels[i].groupId]=true;
+    for(i=0;i<page.groups.length;i++) if (used["$"+i]) {
+        bucket = doc.layerSets.add();
+        bucket.name = page.groups[i].name;
+        bucket.blendMode = BlendMode.NORMAL;
+        var top = doc.layers[0];
+        if (top.id !== bucket.id) bucket.move(top,ElementPlacement.PLACEBEFORE);
+        groups["$"+i] = bucket;
+    }
+    action("_start",true);
+    var w = doc.width.as("px"), h = doc.height.as("px");
+    for (i=0;i<page.labels.length;i++) {
+        label = page.labels[i];
+        if (label.text === "") continue;
+        group = page.groups[label.groupId];
+        if (!group || typeof label.text !== "string" || !isFinite(label.x) || !isFinite(label.y))
+            throw Error("第 "+(i+1)+" 框的分組、文字或座標無效");
+        frame = planText(label,group,o);
+        bucket = groups["$"+label.groupId];
+        if (last !== label.groupId || o.action) doc.activeLayer = bucket;
+        makeText(label,frame,o);
+        layer = doc.activeLayer;
+        if ((last !== label.groupId || o.action) && (layer.parent.typename !== "LayerSet" || layer.parent.id !== bucket.id))
+            layer.move(bucket,ElementPlacement.PLACEATBEGINNING);
+        last = label.groupId;
+        if (o.meo && label.rotation % 360) layer.rotate(-label.rotation,AnchorPosition.MIDDLECENTER);
+        if (o.meo && label["stroke-weight"]>0)
+            applyStrokeLayerStyle(label["stroke-color"] || "#FFFFFF",label["stroke-weight"]);
+        action(group.name,false);
+        if (o.center) {
+            var center = getTextLayerCenter(doc,layer,!o.action);
+            var dx = w*label.x-center.x, dy = h*label.y-center.y;
+            if (Math.abs(dx)>.001 || Math.abs(dy)>.001) layer.translate(UnitValue(dx,"px"),UnitValue(dy,"px"));
+        }
+        count++;
+    }
+    action("_end",true);
+    return count;
+}
+function meoTarget(page,o) {
+    var folder = new Folder(o.output);
+    if (!o.output || folder.fsName.toLowerCase() === new Folder(o.source).fsName.toLowerCase())
+        throw Error("請使用獨立的輸出資料夾");
+    if (!page.stem || page.stem.indexOf("/")>=0 || page.stem.indexOf("\\")>=0 || page.stem.indexOf(":")>=0) throw Error("無效檔名 " + page.name);
+    var dest = new File(folder.absoluteURI+"/"+File.encode(page.stem)+".psd");
+    if (dest.parent.fsName !== folder.fsName || dest.alias || dest.fsName.toLowerCase() === page.file.fsName.toLowerCase())
+        throw Error("無效輸出路徑 " + dest.fsName);
+    return dest;
+}
+function meoRun(pages,o,progress,inspect) {
+    var folder = new Folder(o.output), previous = app.documents.length ? app.activeDocument : null;
+    var saved = app.displayDialogs, units = app.preferences.rulerUnits;
+    var actions = actionNames(o.action), rows = [], i, target, doc, t, row;
+    if (!folder.exists && !folder.create()) throw Error("無法建立輸出目錄");
+    try {
+        app.displayDialogs = DialogModes.NO;
+        app.preferences.rulerUnits = Units.PIXELS;
+        for(i=0;i<pages.length;i++) {
+            var page = pages[i];
+            if (progress) {
+                if (progress.cancelled) break;
+                progress.update(i,page.name);
+                if (progress.cancelled) break;
+            }
+            row = {name:page.name,count:0,open:0,text:0,save:0,error:""};
+            rows.push(row);
+            doc = null;
+            try {
+                target = meoTarget(page,o);
+                if (target.exists && !o.replace) throw Error("輸出檔案已存在");
+                t = +new Date();
+                doc = meoWorkspace(page,o);
+                row.open = +new Date()-t;
+                t = +new Date();
+                if (o.history === false) row.count = renderPage(doc,page,o,actions);
+                else {
+                    // Photoshop evaluates suspendHistory in the global scope.
+                    var err = null, completed = false;
+                    $.global.meoQuickRenderPage = function() {
+                        try { row.count = renderPage(doc,page,o,actions); completed = true; }
+                        catch(e) { err = e; }
+                    };
+                    try { doc.suspendHistory("Meo " + page.name,"$.global.meoQuickRenderPage()"); }
+                    finally { delete $.global.meoQuickRenderPage; }
+                    if (err) throw err;
+                    if (!completed) throw Error("未完成排版");
+                }
+                row.text = +new Date()-t;
+                if (inspect) inspect(doc,page,row);
+                t = +new Date();
+                var psd = new PhotoshopSaveOptions();
+                psd.layers = true;
+                doc.saveAs(target,psd,false,Extension.LOWERCASE);
+                doc.close(SaveOptions.DONOTSAVECHANGES);
+                doc = null;
+                row.save = +new Date()-t;
+            } catch(e) {
+                row.error = String(e) + " @ " + e.line;
+                if (e.number === 8007 || e.number === -128) break;
+            } finally {
+                if (doc) try { doc.close(SaveOptions.DONOTSAVECHANGES); } catch(ignore) {}
+            }
+        }
+    } finally {
+        app.displayDialogs = saved;
+        app.preferences.rulerUnits = units;
+        if (previous) try { app.activeDocument = previous; } catch(ignore2) {}
+    }
+    return rows;
+}

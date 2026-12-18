@@ -1,0 +1,113 @@
+// Photoshop Action Manager. One make command per frame, including all style ranges.
+var meoIDs = {};
+function sid(k) { return meoIDs[k] || (meoIDs[k] = app.stringIDToTypeID(k)); }
+function desc() { return new ActionDescriptor(); }
+function putRange(list, kind, from, to, style) {
+    var r = desc();
+    r.putInteger(sid("from"), from);
+    r.putInteger(sid("to"), to);
+    r.putObject(sid(kind), sid(kind), style);
+    list.putObject(sid(kind + "Range"), r);
+}
+// Traditional Meo IDs may point to the simplified W12 collection on another OS.
+// Never override an installed exact match. Cache lookups across the batch.
+var meoFontMap = {};
+function fontAvailable(name) {
+    try { return app.fonts.getByName(name).postScriptName === name; }
+    catch (missing) { return false; }
+}
+function resolvedFont(name, group) {
+    if (name !== "DFPuDing-UB-HKP-BF" || group.font_file !== "华康布丁体W12.TTC") return name;
+    if (!meoFontMap[name]) {
+        meoFontMap[name] = !fontAvailable(name) && fontAvailable("DFPBuDingW12") ? "DFPBuDingW12" : name;
+    }
+    return meoFontMap[name];
+}
+function planText(label, group, o) {
+    var input = normalizedAnnotationInput(label.text, o.meo ? label.customStyles : null);
+    var text = input.text, plan = annotationPlan(text, input.custom);
+    var vertical = o.meo && label.orientation === "vertical";
+    var patterns = vertical && o.tcy ? o.tcy.split("|") : [];
+    patterns.sort(function(a,b) { return b.length - a.length; });
+    var styles = [], output = "", runs = [], i, j, n, ch, pat, start;
+    for (i = 0; i < text.length; i++) {
+        ch = text.charAt(i);
+        for (j = 0; j < patterns.length; j++) {
+            pat = patterns[j];
+            if (pat && text.substr(i,pat.length) === pat) break;
+        }
+        if (j < patterns.length) {
+            for (n = 0; n < pat.length; n++) styles[i+n] = "pair" + i;
+            i += pat.length - 1;
+        } else styles[i] = vertical && o.roman.indexOf(ch) >= 0 ? "upright" :
+            o.percent && o.tsume.indexOf(ch) >= 0 ? "tsume" : "";
+    }
+    for (i = 0; i < (plan ? plan.length : text.length); i++) {
+        var item = plan ? plan[i] : null, flag = styles[item ? item.source : i] || "";
+        start = output.length;
+        output += item ? item.text : text.charAt(i);
+        var prev = runs[runs.length-1];
+        if (!item && prev && prev.flag === flag) prev.to = output.length;
+        else runs.push({from:start, to:output.length, flag:flag, item:item});
+    }
+    return {text:output, runs:runs, vertical:vertical,
+        font:resolvedFont((o.meo && (label["font-family"] || label.font)) || group.font || "",group),
+        size:o.meo && label["font-size"] > 0 ? Number(label["font-size"]) : 18,
+        color:o.meo && label.color || "#000000"};
+}
+function makeStyle(frame, run, label, o) {
+    var style = desc(), a = run.item, rgb = desc(), size = frame.size;
+    var hex = frame.color.replace(/^#/,"");
+    if (/^[0-9a-f]{3}$/i.test(hex)) hex = hex.replace(/(.)/g,"$1$1");
+    if (!/^[0-9a-f]{6}$/i.test(hex)) throw Error("無效文字顏色 " + frame.color);
+    rgb.putDouble(sid("red"), parseInt(hex.substr(0,2),16));
+    rgb.putDouble(sid("green"), parseInt(hex.substr(2,2),16));
+    rgb.putDouble(sid("blue"), parseInt(hex.substr(4,2),16));
+    style.putObject(sid("color"),sid("RGBColor"),rgb);
+    var font = a && a.font || frame.font;
+    if (font) style.putString(sid("fontPostScriptName"),font);
+    style.putUnitDouble(sid("size"),sid("pointsUnit"),size * (a && a.scale !== undefined ? a.scale / 100 : 1));
+    style.putBoolean(sid("syntheticBold"),!!(o.meo && /bold/i.test(label["font-style"] || "")));
+    style.putBoolean(sid("syntheticItalic"),!!(o.meo && /italic/i.test(label["font-style"] || "")));
+    style.putBoolean(sid("altligature"),o.lig);
+    style.putBoolean(sid("oldStyle"),o.old);
+    style.putBoolean(sid("autoLeading"),true);
+    if (run.flag === "tsume") style.putDouble(sid("mojiZume"),o.percent/100);
+    if (run.flag === "upright" || run.flag.indexOf("pair") === 0)
+        style.putEnumerated(sid("baselineDirection"),sid("baselineDirection"),
+            run.flag === "upright" ? sid("withStream") : app.charIDToTypeID("Crs "));
+    if (a && a.tracking !== undefined) style.putInteger(sid("tracking"),Math.round(a.tracking));
+    if (a && a.leading !== undefined) {
+        style.putBoolean(sid("autoLeading"),false);
+        style.putUnitDouble(sid("leading"),sid("pointsUnit"),size * (frame.vertical ? a.leading : 1.12));
+    }
+    return style;
+}
+function makeText(label, frame, o) {
+    var d = desc(), ref = new ActionReference(), key = desc(), point = desc();
+    ref.putClass(sid("textLayer"));
+    d.putReference(sid("null"),ref);
+    key.putString(sid("textKey"),frame.text);
+    point.putUnitDouble(sid("horizontal"),sid("percentUnit"),label.x*100);
+    point.putUnitDouble(sid("vertical"),sid("percentUnit"),label.y*100);
+    key.putObject(sid("textClickPoint"),sid("point"),point);
+    var shape = desc(), shapes = new ActionList();
+    shape.putEnumerated(sid("textType"),sid("textType"),sid("point"));
+    shape.putEnumerated(sid("orientation"),sid("orientation"),sid(frame.vertical ? "vertical" : "horizontal"));
+    shapes.putObject(sid("textShape"),shape);
+    key.putList(sid("textShape"),shapes);
+    if (o.aa) key.putEnumerated(sid("antiAlias"),sid("antiAliasType"),sid(o.aa));
+    var styles = new ActionList(), i;
+    for (i=0;i<frame.runs.length;i++) {
+        var run = frame.runs[i];
+        putRange(styles,"textStyle",run.from,run.to,makeStyle(frame,run,label,o));
+    }
+    key.putList(sid("textStyleRange"),styles);
+    var para = desc(), paragraphs = new ActionList();
+    para.putEnumerated(sid("align"),sid("alignmentType"),sid("left"));
+    if (o.leading) para.putDouble(sid("autoLeadingPercentage"),o.leading/100);
+    putRange(paragraphs,"paragraphStyle",0,frame.text.length,para);
+    key.putList(sid("paragraphStyleRange"),paragraphs);
+    d.putObject(sid("using"),sid("textLayer"),key);
+    app.executeAction(sid("make"),d,DialogModes.NO);
+}

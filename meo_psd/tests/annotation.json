@@ -1,0 +1,136 @@
+{
+  "version": [
+    1,
+    0
+  ],
+  "groupList": [
+    {
+      "name": "黑體-W5",
+      "font": "JOJOHOTHeiv1.1-W5"
+    }
+  ],
+  "comment": "",
+  "transMap": {
+    "1.png": [
+      {
+        "index": 1,
+        "groupId": 0,
+        "x": 0.8,
+        "y": 0.25,
+        "text": "這就是劍橋大學",
+        "font": "JOJOHOTHeiv1.1-W5",
+        "font-size": 30,
+        "orientation": "vertical",
+        "rotation": 0,
+        "color": "#000000",
+        "stroke-color": "#ffffff",
+        "stroke-weight": 0,
+        "customStyles": {
+          "annotations": [
+            {
+              "type": "emphasis",
+              "start": 0,
+              "end": 3
+            },
+            {
+              "type": "ruby",
+              "start": 3,
+              "end": 7,
+              "text": "CAMBRIDGE"
+            }
+          ]
+        }
+      },
+      {
+        "index": 2,
+        "groupId": 0,
+        "x": 0.5,
+        "y": 0.25,
+        "text": "加點\n多行正文",
+        "font": "JOJOHOTHeiv1.1-W5",
+        "font-size": 30,
+        "orientation": "vertical",
+        "rotation": 0,
+        "color": "#000000",
+        "stroke-color": "#ffffff",
+        "stroke-weight": 0,
+        "customStyles": {
+          "annotations": [
+            {
+              "type": "emphasis",
+              "start": 3,
+              "end": 7
+            }
+          ]
+        }
+      },
+      {
+        "index": 3,
+        "groupId": 0,
+        "x": 0.2,
+        "y": 0.25,
+        "text": "劍橋大學",
+        "font": "JOJOHOTHeiv1.1-W5",
+        "font-size": 30,
+        "orientation": "vertical",
+        "rotation": 0,
+        "color": "#000000",
+        "stroke-color": "#ffffff",
+        "stroke-weight": 0,
+        "customStyles": {
+          "annotations": [
+            {
+              "type": "emphasis",
+              "start": 0,
+              "end": 4
+            },
+            {
+              "type": "ruby",
+              "start": 0,
+              "end": 4,
+              "text": "CAMBRIDGE"
+            }
+          ]
+        }
+      },
+      {
+        "index": 4,
+        "groupId": 0,
+        "x": 0.5,
+        "y": 0.65,
+        "text": "橫排文字",
+        "font": "JOJOHOTHeiv1.1-W5",
+        "font-size": 30,
+        "orientation": "horizontal",
+        "rotation": 15,
+        "color": "#000000",
+        "stroke-color": "#ffffff",
+        "stroke-weight": 0,
+        "customStyles": {
+          "annotations": [
+            {
+              "type": "ruby",
+              "start": 0,
+              "end": 2,
+              "text": "よこ"
+            }
+          ]
+        }
+      },
+      {
+        "index": 5,
+        "groupId": 0,
+        "x": 0.5,
+        "y": 0.85,
+        "text": "原有正文",
+        "font": "JOJOHOTHeiv1.1-W5",
+        "font-size": 30,
+        "orientation": "horizontal",
+        "rotation": 0,
+        "color": "#000000",
+        "stroke-color": "#ffffff",
+        "stroke-weight": 0
+      }
+    ]
+  }
+}

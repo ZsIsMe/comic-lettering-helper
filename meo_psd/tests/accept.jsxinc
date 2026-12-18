@@ -1,0 +1,38 @@
+function accept(){
+    var base="/tmp/meo-fixture",out="/tmp/meo-new",o=meoDefaults(), f=new File(out+"/accept.tsv");
+    function record(values) {
+        f.encoding="UTF-8"; f.open("a"); f.writeln(values.join("\t")); f.close();
+    }
+    function dump(doc,page,row){
+        for(var i=0;i<doc.layerSets.length;i++){
+            var set=doc.layerSets[i];
+            for(var j=0;j<set.artLayers.length;j++){
+                var l=set.artLayers[j];
+                if(l.kind!==LayerKind.TEXT) continue;
+                var c=getTextLayerCenter(doc,l), ti=l.textItem;
+                record(["text",page.name,set.name,ti.contents.replace(/\r/g,"|"),ti.font,ti.size.as("pt"),ti.direction,c.x,c.y,ti.color.rgb.hexValue]);
+            }
+        }
+    }
+    function run(pages,inspect) {
+        var rows=meoRun(pages,o,null,inspect);
+        for(var i=0;i<rows.length;i++) {
+            var r=rows[i];
+            record(["time",r.name,r.count,r.open,r.text,r.save,r.error]);
+        }
+    }
+    try {
+        record(["start",new Date()]);
+        o.json=base+"/annotation.json"; o.mode="image";o.source=base;o.overlay=base+"/overlay";
+        o.output=out+"/annotation"; o.replace=true;
+        var annotated=meoPages(o);
+        annotated[0].labels[4]["stroke-weight"]=2;
+        run(annotated,dump);
+        o.mode="psd";o.json=base+"/input.json";o.source=base+"/inpainted_psds";
+        o.output=out+"/chapter";
+        var pages=meoPages(o);
+        run(pages,dump);
+        record(["done",new Date()]);
+    } catch(e) { record(["error",String(e),e.line]); }
+}
+accept();
