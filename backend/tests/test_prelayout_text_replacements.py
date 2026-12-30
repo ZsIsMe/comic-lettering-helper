@@ -210,3 +210,91 @@ def test_api_strict_contract(chapter):
         assert client.post(f'{base}/undo', json={'operation_id': 'via-api', 'expected_revision': updated,
                                                  'undo_operation_id': 'api-undo'}).status_code == 200
         assert client.get(f'{base}/latest').json()['operation'] is None
+
+
+def test_repair_tilde_runs_and_quote_styles():
+    from app.prelayout.text_replacements import replacement, validate_request
+    assert replacement('～ ~ ～～ ~~~ ～~～ ~~~~ ～～～～～', '', '', 'tilde')[0] == '~ ~ ~~ ~~~~ ~~~~ ~~~~ ~~~~~~'
+    source = '〝甲〟 〝乙〞 “丙” "丁" ＂戊＂ ″己″ 〝庚” "辛〟'
+    expected = '“甲” “乙” “丙” “丁” “戊” “己” “庚” “辛”'
+    assert replacement(source, '', '', 'toolbox')[0] == expected
+    assert replacement(expected, '', '', 'passion')[0] == '〝甲〞 〝乙〞 〝丙〞 〝丁〞 〝戊〞 〝己〞 〝庚〞 〝辛〞'
+    assert replacement('〝跨\n行〟 “已正常”', '', '', 'toolbox') == ('“跨\n行” “已正常”', 2)
+    assert replacement('“甲”', '', '', 'toolbox') == ('“甲”', 0)
+    # Deliberately unpaired symbols stay unchanged, while a complete quoted
+    # span remains eligible even when its words mention missing quotes.
+    assert replacement('「甲」『乙』 \'80年 12″ 3＂ 5"', '', '', 'toolbox')[1] == 0
+    assert replacement('〝只有左', '', '', 'toolbox')[1] == 0
+    assert replacement('只有右〟', '', '', 'toolbox')[1] == 0
+    assert replacement('"只有一邊', '', '', 'passion')[1] == 0
+    assert replacement('"耗時3″完成"', '', '', 'toolbox')[0] == '“耗時3″完成”'
+    assert replacement('"123"', '', '', 'toolbox')[0] == '“123”'
+    for args in [('', '', 'other'), ('x', '', 'tilde'), ('', 'x', 'toolbox')]:
+        with pytest.raises(ValueError): validate_request(*args)
+    with pytest.raises(ValueError): replacement(('~~~ ' * 12500), '', '', 'tilde')
+
+
+def test_repair_apply_undo_preserves_review_and_utf16_marks(chapter):
+    store, pid, (p1, p2, p3), _ = chapter
+    items = [entry('😀甲~~~乙'), entry('〝引\n號〟')]
+    items[0]['customStyles'] = {'annotations': [{'start': 6, 'end': 7, 'text': '末字'}], 'other': 'retained'}
+    page = store.page(pid, p1['id'])
+    store.save_page(pid, p1['id'], page['revision'], items, 'repair-fixture')
+    store.review_page(pid, p1['id'], 2, True)
+    # The second changed page is unreviewed.
+    store.save_page(pid, p2['id'], 1, [entry('～～～')], 'repair-fixture-2')
+    before = copy.deepcopy(store.read(pid))
+    preview = store.preview_text_replacements(pid, '', '', 'tilde')
+    assert preview['summary'] == {'pages': 2, 'items': 2, 'occurrences': 2}
+    assert store.read(pid) == before
+    keys = [{k: match[k] for k in ('page_id', 'item_id')} for match in preview['matches']]
+    args = (pid, '', '', before['revision'], keys, 'tilde-repair', 'tilde')
+    result = store.apply_text_replacements(*args)
+    assert store.apply_text_replacements(*args)['project'] == result['project']
+    with pytest.raises(Conflict):
+        store.apply_text_replacements(pid, '', '', before['revision'], keys, 'tilde-repair', 'toolbox')
+    assert store.latest_text_replacement(pid)['operation']['mode'] == 'tilde'
+    page = store.page(pid, p1['id'])
+    assert page['reviewed_revision'] == page['revision']
+    assert page['items'][0]['text'] == '😀甲~~~~乙'
+    assert page['items'][0]['customStyles']['annotations'][0] == {'start': 7, 'end': 8, 'text': '末字'}
+    assert {k: v for k, v in page['items'][0].items() if k not in ('text', 'customStyles', 'index')} == {k: v for k, v in items[0].items() if k not in ('text', 'customStyles', 'index')}
+    assert 'reviewed_revision' not in store.page(pid, p2['id'])
+    assert store.page(pid, p3['id'])['reviewed_revision'] == 1
+    undone = store.undo_text_replacement(pid, 'tilde-repair', result['project']['revision'], 'undo-tilde')
+    assert store.page(pid, p1['id'])['items'][0]['customStyles'] == items[0]['customStyles']
+    assert store.page(pid, p1['id'])['items'][0]['text'] == items[0]['text']
+    assert undone['project']['pages'][0]['reviewed_revision'] == undone['project']['pages'][0]['revision']
+    assert 'reviewed_revision' not in undone['project']['pages'][1]
+    preview = store.preview_text_replacements(pid, '', '', 'toolbox')
+    result = store.apply_text_replacements(pid, '', '', preview['project_revision'], selection((p1, items[1])), 'quote-repair', 'toolbox')
+    assert store.page(pid, p1['id'])['items'][1]['text'] == '“引\n號”'
+    assert result['project']['pages'][0]['reviewed_revision'] == result['project']['pages'][0]['revision']
+
+
+def test_repair_api_modes_and_literal_validation(chapter):
+    store, pid, _, _ = chapter
+    app = FastAPI()
+    app.include_router(router(store, PrelayoutDetection(Settings(), store, ResourceGate()), 10_000))
+    base = f'/api/prelayout/projects/{pid}/text-replacements'
+    with TestClient(app) as client:
+        for mode in ('tilde', 'toolbox', 'passion'):
+            response = client.post(base + '/preview', json={'mode': mode, 'find': '', 'replacement': ''})
+            assert response.status_code == 200
+        for payload in ({'mode': 'bad', 'find': '', 'replacement': ''},
+                        {'mode': 'tilde', 'find': 'x', 'replacement': ''},
+                        {'find': '', 'replacement': ''}, {'find': 'x'}):
+            assert client.post(base + '/preview', json=payload).status_code == 422
+
+
+
+def test_repair_annotation_boundaries_inside_tilde_runs_stay_local():
+    from app.prelayout.text_replacements import remap_annotations
+    marks = [{'start': 2, 'end': 3, 'text': 'first'},
+             {'start': 3, 'end': 4, 'text': 'middle'},
+             {'start': 4, 'end': 5, 'text': 'last'},
+             {'start': 5, 'end': 6, 'text': 'after'}]
+    assert remap_annotations('😀～～～乙', '', '', marks, 'tilde') == [
+        marks[0], marks[1], {**marks[2], 'end': 6}, {**marks[3], 'start': 6, 'end': 7}]
+    assert remap_annotations('😀～～乙', '', '', marks[:2], 'tilde') == marks[:2]
+    assert remap_annotations('〝甲〟', '', '', [{'start': 1, 'end': 2}], 'toolbox') == [{'start': 1, 'end': 2}]

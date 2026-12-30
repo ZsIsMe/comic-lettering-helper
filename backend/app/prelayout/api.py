@@ -3,11 +3,12 @@ from __future__ import annotations
 import json
 import asyncio
 import re
+from typing import Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from .store import Conflict
@@ -18,8 +19,15 @@ from prelayout_core.ocr_export import ocr_labelplus
 
 class ReplacementPreview(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    find: StrictStr = Field(min_length=1, max_length=50000)
+    find: StrictStr = Field(max_length=50000)
     replacement: StrictStr = Field(max_length=50000)
+    mode: Literal['tilde', 'toolbox', 'passion'] | None = None
+
+    @model_validator(mode='after')
+    def valid_operation(self):
+        from .text_replacements import validate_request
+        validate_request(self.find, self.replacement, self.mode)
+        return self
 
 
 class ReplacementSelection(BaseModel):
@@ -124,7 +132,7 @@ def router(store, detector, max_bytes):
 
     @api.post('/projects/{pid}/text-replacements/preview')
     def preview_replacements(pid: str, data: ReplacementPreview):
-        return call(store.preview_text_replacements, pid, data.find, data.replacement)
+        return call(store.preview_text_replacements, pid, data.find, data.replacement, data.mode)
 
     @api.post('/projects/{pid}/text-replacements/apply')
     def apply_replacements(pid: str, data: ReplacementApply):
@@ -132,7 +140,7 @@ def router(store, detector, max_bytes):
             if call(detector.busy, pid):
                 raise HTTPException(409, '此項目正在偵測，請等待完成或取消')
             return call(store.apply_text_replacements, pid, data.find, data.replacement,
-                        data.expected_revision, [key.model_dump() for key in data.selected], data.operation_id)
+                        data.expected_revision, [key.model_dump() for key in data.selected], data.operation_id, data.mode)
 
     @api.get('/projects/{pid}/text-replacements/latest')
     def latest_replacement(pid: str):

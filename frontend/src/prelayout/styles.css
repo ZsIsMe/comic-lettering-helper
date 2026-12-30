@@ -269,3 +269,6 @@
 .pl-note-entry button{border:none;background:#844527;color:white;border-radius:.25em;padding:.2em .45em;cursor:pointer}
 .pl-annotations .pl-emphasis{font-family:"Adobe Fan Heiti Std","PingFang TC",sans-serif;font-weight:700}
 .pl-annotations .pl-ruby{font-family:"JOJOHOTHei-v1.1","Prelayout CJK","PingFang TC",sans-serif;font-weight:500}
+
+.pl-repair-bar{display:grid;gap:8px;padding:12px 14px;background:var(--pl-ui-panel,#fcfaf6);border:1px solid var(--pl-ui-border-subtle,#e3dbcf);border-radius:8px}
+.pl-repair-bar strong{margin-right:4px;color:var(--pl-ui-heading,#25231f)}

@@ -138,3 +138,22 @@ test('a local edit during remote refresh is preserved and rejects all cached upd
   assert.equal(state.data.items[0].text, 'local edit'); assert.equal(state.data.revision, 3)
   controller.dispose()
 })
+
+test('each quick repair isolates manual inputs, keeps selected IDs and survives a retry', async () => {
+  for (const mode of ['tilde', 'toolbox', 'passion']) {
+    const local = storage(), sent = []
+    const { TextReplacementClient } = harness(async (url, init) => {
+      sent.push(JSON.parse(init.body))
+      if (url.endsWith('/preview')) return response(preview)
+      if (sent.length === 2) throw new TypeError('offline')
+      return response({ project: {}, summary: preview.summary })
+    })
+    const client = new TextReplacementClient('p', local)
+    const result = await client.preview('甲', '乙', mode)
+    assert.deepEqual(sent[0], { mode, find: '', replacement: '' })
+    await assert.rejects(client.apply(result, '甲', '乙', [match]), /offline/)
+    assert.deepEqual(sent[1], { ...sent[0], expected_revision: 5, selected: [{ page_id: 'page-a', item_id: 'text-a' }], operation_id: 'operation-1' })
+    await new TextReplacementClient('p', local).retry()
+    assert.deepEqual(sent[2], sent[1])
+  }
+})

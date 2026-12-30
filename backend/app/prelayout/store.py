@@ -465,14 +465,14 @@ class PrelayoutStore:
         return {'pages': len({change['page_id'] for change in changes}),
                 'items': len(changes), 'occurrences': sum(change.get('occurrences', 1) for change in changes)}
 
-    def _replacement_candidates(self, pid, project, find, substitute):
+    def _replacement_candidates(self, pid, project, find, substitute, mode=None):
         matches = []
         root = self.directory(pid)
         for number, page in enumerate(project['pages'], 1):
             state = read_json((root / page['state']).read_bytes())
             for item in state['items']:
                 before = item['text']
-                after, count = replacement(before, find, substitute)
+                after, count = replacement(before, find, substitute, mode)
                 if not count or before == after:
                     continue
                 if len(after) > 50000:
@@ -482,11 +482,11 @@ class PrelayoutStore:
                                 'before': before, 'after': after, 'occurrences': count})
         return matches
 
-    def preview_text_replacements(self, pid, find, substitute):
-        validate_request(find, substitute)
+    def preview_text_replacements(self, pid, find, substitute, mode=None):
+        validate_request(find, substitute, mode)
         with self.lock(pid):
             project = self.read(pid)
-            matches = self._replacement_candidates(pid, project, find, substitute)
+            matches = self._replacement_candidates(pid, project, find, substitute, mode)
             return {'project_revision': project['revision'], 'matches': matches,
                     'summary': self._replacement_summary(matches)}
 
@@ -527,7 +527,7 @@ class PrelayoutStore:
                         request = record['request']
                         change['marks_before'] = marks
                         change['marks_after'] = remap_annotations(
-                            item['text'], request['find'], request['replacement'], marks)
+                            item['text'], request['find'], request['replacement'], marks, request.get('mode'))
                     if 'marks_before' in change:
                         undo = entry['kind'] == 'undo'
                         updated = change['marks_before' if undo else 'marks_after']
@@ -545,15 +545,19 @@ class PrelayoutStore:
             revision = page['revision'] + 1
             relative = f'pages/{page["id"]}/{revision}-{identifier()}.json'
             atomic_json(root / relative, {**state, 'revision': revision, 'items': items})
+            was_reviewed = page.get('reviewed_revision') == page['revision']
             page.update(revision=revision, state=relative)
-            page.pop('reviewed_revision', None)
+            if record.get('repair_mode') and was_reviewed:
+                page['reviewed_revision'] = revision
+            else:
+                page.pop('reviewed_revision', None)
         atomic_json(root / entry['record'], record)
         project.setdefault('text_replacements', []).append(entry)
         project['revision'] += 1
         self.write(project)
 
-    def apply_text_replacements(self, pid, find, substitute, expected_revision, selected, operation_id):
-        validate_request(find, substitute)
+    def apply_text_replacements(self, pid, find, substitute, expected_revision, selected, operation_id, mode=None):
+        validate_request(find, substitute, mode)
         self._validate_operation_id(operation_id)
         if type(expected_revision) is not int or expected_revision < 0:
             raise ValueError('預期項目修訂無效')
@@ -567,6 +571,8 @@ class PrelayoutStore:
             raise ValueError('選取文字不可重複')
         request = {'find': find, 'replacement': substitute, 'expected_revision': expected_revision,
                    'selected': [{'page_id': page_id, 'item_id': item_id} for page_id, item_id in sorted(keys)]}
+        if mode:
+            request['mode'] = mode
         with self.lock(pid):
             project = self.read(pid)
             existing = self._replacement_entry(project, operation_id)
@@ -577,7 +583,7 @@ class PrelayoutStore:
                         'summary': existing['summary']}, 'summary': existing['summary']}
             if project['revision'] != expected_revision:
                 raise Conflict('文字替換預覽已過期，請重新預覽')
-            candidates = self._replacement_candidates(pid, project, find, substitute)
+            candidates = self._replacement_candidates(pid, project, find, substitute, mode)
             by_key = {(match['page_id'], match['item_id']): match for match in candidates}
             if not set(keys).issubset(by_key):
                 raise Conflict('選取文字已變更，請重新預覽')
@@ -586,7 +592,7 @@ class PrelayoutStore:
             if changes:
                 entry = {'operation_id': operation_id, 'kind': 'apply',
                          'record': self._record_path(operation_id), 'summary': summary}
-                record = {'kind': 'apply', 'request': request, 'changes': changes}
+                record = {'kind': 'apply', 'request': request, 'changes': changes, 'repair_mode': mode}
                 self._publish_text_changes(pid, project, changes, entry, record)
             return {'project': project, 'operation': {'operation_id': operation_id, 'summary': summary},
                     'summary': summary}
@@ -627,7 +633,7 @@ class PrelayoutStore:
                 can_undo = False
             request = self._replacement_record(pid, entry)['request']
             return {'operation': {'operation_id': entry['operation_id'], 'summary': entry['summary'],
-                                  'find': request['find'], 'replacement': request['replacement']},
+                                  'find': request['find'], 'replacement': request['replacement'], **({'mode': request['mode']} if request.get('mode') else {})},
                     'can_undo': can_undo}
 
     def undo_text_replacement(self, pid, operation_id, expected_revision, undo_operation_id):
@@ -656,7 +662,8 @@ class PrelayoutStore:
                           'target': operation_id, 'record': self._record_path(undo_operation_id),
                           'summary': summary}
             self._publish_text_changes(pid, project, changes, undo_entry,
-                                       {'kind': 'undo', 'request': request, 'changes': changes})
+                                       {'kind': 'undo', 'request': request, 'changes': changes,
+                                        'repair_mode': self._replacement_record(pid, entry).get('repair_mode')})
             return {'project': project, 'summary': summary}
 
     def review_page(self, pid, page_id, expected_revision, reviewed):
